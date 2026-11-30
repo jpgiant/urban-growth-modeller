@@ -86,28 +86,43 @@ def hex_polygons(df: pd.DataFrame) -> gpd.GeoDataFrame:
     return gpd.GeoDataFrame(df, geometry=shapes, crs=4326)
 
 
-def stats(city: City, month: str, out_root: Path, res: int = 9) -> tuple[pd.DataFrame, Path]:
-    src = out_root / city.key / month
-    mask = rioxarray.open_rasterio(src / "builtup.tif").isel(band=0, drop=True)
-    idx = read_indices(src / "indices.tif")
-    s1 = read_backscatter(src / "s1_vv_vh.tif")
-    shape = mask.shape
-    if idx["ndvi"].shape != shape or s1["vv"].shape != shape:
-        raise SystemExit("grid mismatch between mask, indices and radar")
-
+def compute_stats(city: City, month: str, mask, idx, s1, res: int = 9) -> pd.DataFrame:
+    """Per-cell table from in-memory mask, indices and radar (radar may be None)."""
     cells = pixel_cells(mask.x.values, mask.y.values, city.epsg, res)
+    vv = (
+        s1["vv"].values.ravel()
+        if s1 is not None
+        else np.full(mask.size, np.nan, dtype="float32")
+    )
     df = aggregate(
         cells.ravel(),
         mask.values.ravel(),
         idx["ndvi"].values.ravel(),
         idx["ndbi"].values.ravel(),
         idx["mndwi"].values.ravel(),
-        s1["vv"].values.ravel(),
+        vv,
     )
     df.insert(1, "city", city.key)
     df.insert(2, "month", month)
     df.insert(3, "h3_res", np.int8(res))
-    path = src / f"h3_r{res}.parquet"
+    return df
+
+
+def write_stats(df: pd.DataFrame, out_dir: Path, res: int = 9, gpkg: bool = True) -> Path:
+    path = Path(out_dir) / f"h3_r{res}.parquet"
+    path.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(path, compression="zstd", index=False)
-    hex_polygons(df).to_file(path.with_suffix(".gpkg"), driver="GPKG")
-    return df, path
+    if gpkg:
+        hex_polygons(df).to_file(path.with_suffix(".gpkg"), driver="GPKG")
+    return path
+
+
+def stats(city: City, month: str, out_root: Path, res: int = 9) -> tuple[pd.DataFrame, Path]:
+    src = out_root / city.key / month
+    mask = rioxarray.open_rasterio(src / "builtup.tif").isel(band=0, drop=True)
+    idx = read_indices(src / "indices.tif")
+    s1 = read_backscatter(src / "s1_vv_vh.tif")
+    if idx["ndvi"].shape != mask.shape or s1["vv"].shape != mask.shape:
+        raise SystemExit("grid mismatch between mask, indices and radar")
+    df = compute_stats(city, month, mask, idx, s1, res)
+    return df, write_stats(df, src, res)

@@ -27,3 +27,20 @@ def test_summary_counts():
     assert s["cells"] == 3
     assert (s["gained"], s["lost"]) == (1, 1)
     assert abs(s["net_builtup_km2"] - (0.5 - 0.3 + 0.0) * 1000 * 1e-4) < 1e-6
+
+
+def test_window_table_median(tmp_path):
+    import numpy as np
+
+    from ugm.change import window_table
+
+    for month, share in (("2024-01", 0.1), ("2024-02", 0.9), ("2024-03", 0.2), ("2024-04", 0.15)):
+        d = tmp_path / month
+        d.mkdir()
+        t = table([("c1", 1.0, 2.0, 1000, share, 0.3), ("c2", 1.0, 2.0, 1000, 0.5, 0.3)])
+        t.to_parquet(d / "h3_r9.parquet")
+    out, used = window_table(tmp_path, ["2024-01", "2024-02", "2024-03", "2024-04", "2024-05"])
+    assert used == ["2024-01", "2024-02", "2024-03", "2024-04"]
+    row = out.set_index("cell_id").loc["c1"]
+    assert np.isclose(row["builtup_share"], 0.175)
+    assert row["n_months"] == 4

@@ -11,8 +11,9 @@ import dask
 from dask.diagnostics import ProgressBar
 from rasterio.errors import NotGeoreferencedWarning
 
+from ugm.audit import audit
 from ugm.builtup import builtup_mask
-from ugm.change import change
+from ugm.change import change, change_windows
 from ugm.composite import median_composite
 from ugm.config import ROOT, get_city, load_settings
 from ugm.indices import compute_indices
@@ -26,10 +27,11 @@ from ugm.io_cog import (
     write_cog,
 )
 from ugm.load import load_s2, to_reflectance
+from ugm.months import parse_window, plan_months
 from ugm.mask import apply_scl_mask
 from ugm.s1 import load_s1, mean_db, search_s1, to_db
 from ugm.search import search_s2
-from ugm.stats import stats
+from ugm.stats import compute_stats, stats, write_stats
 from ugm.tune import tune
 from ugm.validate import validate
 
@@ -70,7 +72,16 @@ def s1_backscatter(city, month: str):
         return db.compute()
 
 
-def run(city_key: str, month: str, out_root: Path, refresh: bool = False) -> Path:
+def run(
+    city_key: str,
+    month: str,
+    out_root: Path,
+    refresh: bool = False,
+    lite: bool = False,
+    with_stats: bool = False,
+    res: int = 9,
+) -> Path:
+    """One city-month. Lite mode skips the RGB, index and radar rasters and the GeoPackage."""
     t0 = time.time()
     city = get_city(city_key)
     settings = load_settings()
@@ -83,21 +94,41 @@ def run(city_key: str, month: str, out_root: Path, refresh: bool = False) -> Pat
         f"valid pixels {valid:.1%}, red median {float(comp['red'].median()):.3f}, "
         f"NDVI median {float(idx['ndvi'].median()):.2f}"
     )
-    write_cog(rgb_uint8(comp, city.epsg), out_dir / "s2_rgb.tif")
-    write_cog(indices_int16(idx, city.epsg), out_dir / "indices.tif", resampling="nearest")
+    if not lite:
+        write_cog(rgb_uint8(comp, city.epsg), out_dir / "s2_rgb.tif")
+        write_cog(indices_int16(idx, city.epsg), out_dir / "indices.tif", resampling="nearest")
 
     s1 = s1_backscatter(city, month)
     if s1 is not None:
         print(f"VV median {float(s1['vv'].median()):.1f} dB, VH median {float(s1['vh'].median()):.1f} dB")
-        write_cog(s1_raster(s1, city.epsg), out_dir / "s1_vv_vh.tif")
+        if not lite:
+            write_cog(s1_raster(s1, city.epsg), out_dir / "s1_vv_vh.tif")
 
     mask = builtup_mask(idx, settings["builtup"], s1)
     share = float((mask == 1).sum() / (mask != 255).sum())
     print(f"built-up share of valid pixels {share:.1%}")
     write_cog(builtup_raster(mask, city.epsg), out_dir / "builtup.tif", resampling="nearest")
 
+    if with_stats:
+        df = compute_stats(city, month, mask, idx, s1, res)
+        path = write_stats(df, out_dir, res, gpkg=not lite)
+        print(f"{len(df):,} H3 cells written to {path.name}")
+
     print(f"wrote {out_dir} in {time.time() - t0:.0f} s")
     return out_dir
+
+
+def print_change(title: str, df, sm: dict, stem: Path) -> None:
+    pc = sm["percentiles"]
+    print(f"{title}: {sm['cells']:,} cells compared")
+    print(f"net built-up change {sm['net_builtup_km2']:+.1f} km2, mean cell change {sm['mean_delta']:+.3f}")
+    print("cell change percentiles: " + ", ".join(f"{k} {v:+.3f}" for k, v in pc.items()))
+    print(f"cells gaining more than {sm['threshold']:.0%}: {sm['gained']:,}; "
+          f"losing more than {sm['threshold']:.0%}: {sm['lost']:,}")
+    cols = ["cell_id", "lat", "lon", "builtup_share_a", "builtup_share_b", "builtup_delta"]
+    top = df.nlargest(10, "builtup_delta")[cols]
+    print("largest gains:\n" + top.to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+    print(f"wrote {stem.name}.parquet and {stem.name}.gpkg in {stem.parent}")
 
 
 def main() -> None:
@@ -108,6 +139,8 @@ def main() -> None:
     r.add_argument("--month", required=True, help="YYYY-MM")
     r.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     r.add_argument("--refresh", action="store_true", help="ignore the cached Sentinel-2 composite")
+    r.add_argument("--lite", action="store_true", help="write only the mask (and stats)")
+    r.add_argument("--with-stats", action="store_true", help="also write the H3 statistics")
     v = sub.add_parser("validate", help="Compare the built-up mask with ESA WorldCover")
     v.add_argument("--city", required=True)
     v.add_argument("--month", required=True, help="YYYY-MM, in 2020 or 2021")
@@ -128,9 +161,46 @@ def main() -> None:
     c.add_argument("--res", type=int, default=9, help="H3 resolution")
     c.add_argument("--threshold", type=float, default=0.2, help="share change counted as gain or loss")
     c.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    b = sub.add_parser("backfill", help="Run a range of months for one city (Prefect flow)")
+    b.add_argument("--city", required=True)
+    b.add_argument("--from", dest="start", required=True, help="first month, YYYY-MM")
+    b.add_argument("--to", dest="end", required=True, help="last month, YYYY-MM")
+    b.add_argument("--all-months", action="store_true", help="include months outside dry_months")
+    b.add_argument("--full", action="store_true", help="also write RGB, index and radar rasters")
+    b.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    q = sub.add_parser("audit", help="Per-month quality table from the H3 statistics of one city")
+    q.add_argument("--city", required=True)
+    q.add_argument("--res", type=int, default=9, help="H3 resolution")
+    q.add_argument("--jump", type=float, default=0.03, help="share step between months to flag")
+    q.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    w = sub.add_parser("season-change", help="Change between two windows of months (per-cell medians)")
+    w.add_argument("--city", required=True)
+    w.add_argument("--a", required=True, help="earlier window, YYYY-MM:YYYY-MM")
+    w.add_argument("--b", required=True, help="later window, YYYY-MM:YYYY-MM")
+    w.add_argument("--all-months", action="store_true", help="include months outside dry_months")
+    w.add_argument("--res", type=int, default=9, help="H3 resolution")
+    w.add_argument("--threshold", type=float, default=0.2, help="share change counted as gain or loss")
+    w.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     a = p.parse_args()
     if a.cmd == "run":
-        run(a.city, a.month, a.out, a.refresh)
+        run(a.city, a.month, a.out, a.refresh, a.lite, a.with_stats)
+    elif a.cmd == "backfill":
+        from ugm.flow import backfill
+
+        backfill(a.city, a.start, a.end, str(a.out), only_dry=not a.all_months, lite=not a.full)
+    elif a.cmd == "audit":
+        t = audit(a.city, a.out, a.res, a.jump)
+        docs = ROOT / "docs"
+        docs.mkdir(exist_ok=True)
+        t.to_csv(docs / f"audit_{a.city}.csv", index=False)
+        show = t.assign(
+            builtup_share=(t["builtup_share"] * 100).round(1),
+            ndvi_mean=t["ndvi_mean"].round(3),
+            no_radar=(t["no_radar"] * 100).round(1),
+        ).rename(columns={"builtup_share": "builtup_%", "no_radar": "no_radar_%"})
+        print(show.to_string(index=False))
+        bad = t[t["flags"] != ""]
+        print(f"{len(t)} months, {len(bad)} flagged; saved docs/audit_{a.city}.csv")
     elif a.cmd == "validate":
         res = validate(get_city(a.city), a.month, a.out, ROOT / "docs")
         print(f"{res['reference']}, {res['pixels']:,} pixels")
@@ -166,14 +236,15 @@ def main() -> None:
         print(f"wrote {path} and {path.with_suffix('.gpkg').name} in {time.time() - t0:.0f} s")
     elif a.cmd == "change":
         df, sm, stem = change(get_city(a.city), a.month_a, a.month_b, a.out, a.res, a.threshold)
-        pc = sm["percentiles"]
-        print(f"{a.city} {a.month_a} -> {a.month_b}: {sm['cells']:,} cells compared")
-        print(f"net built-up change {sm['net_builtup_km2']:+.1f} km2, mean cell change {sm['mean_delta']:+.3f}")
-        print("cell change percentiles: " + ", ".join(f"{k} {v:+.3f}" for k, v in pc.items()))
-        print(f"cells gaining more than {sm['threshold']:.0%}: {sm['gained']:,}; losing more than {sm['threshold']:.0%}: {sm['lost']:,}")
-        top = df.nlargest(10, "builtup_delta")[["cell_id", "lat", "lon", "builtup_share_a", "builtup_share_b", "builtup_delta"]]
-        print(f"largest gains:\n{top.to_string(index=False, float_format=lambda v: f'{v:.3f}')}")
-        print(f"wrote {stem.name}.parquet and {stem.name}.gpkg in {stem.parent}")
+        print_change(f"{a.city} {a.month_a} -> {a.month_b}", df, sm, stem)
+    elif a.cmd == "season-change":
+        city = get_city(a.city)
+        wa = plan_months(city, *parse_window(a.a), only_dry=not a.all_months)
+        wb = plan_months(city, *parse_window(a.b), only_dry=not a.all_months)
+        df, sm, stem = change_windows(city, wa, wb, a.out, a.res, a.threshold)
+        print(f"window A: {len(sm['months_a'])} months {sm['months_a'][0]} to {sm['months_a'][-1]}; "
+              f"window B: {len(sm['months_b'])} months {sm['months_b'][0]} to {sm['months_b'][-1]}")
+        print_change(f"{a.city} season median", df, sm, stem)
 
 
 if __name__ == "__main__":

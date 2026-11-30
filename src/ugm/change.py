@@ -65,3 +65,49 @@ def change(
     df.to_parquet(stem.with_suffix(".parquet"), compression="zstd", index=False)
     hex_polygons(df).to_file(stem.with_suffix(".gpkg"), driver="GPKG")
     return df, summary, stem
+
+
+def window_table(base: Path, months: list[str], res: int = 9) -> tuple[pd.DataFrame, list[str]]:
+    """Per-cell median over a window of months; cells seen in most of the months only."""
+    cols = ["cell_id", "lat", "lon", "n_valid", "builtup_share", "ndvi_mean"]
+    frames, used = [], []
+    for m in months:
+        f = base / m / f"h3_r{res}.parquet"
+        if f.exists():
+            frames.append(pd.read_parquet(f, columns=cols))
+            used.append(m)
+    if len(frames) < 3:
+        raise SystemExit(f"need at least 3 monthly tables in the window, found {len(frames)}")
+    g = pd.concat(frames).groupby("cell_id")
+    out = g.agg(
+        lat=("lat", "first"),
+        lon=("lon", "first"),
+        n_valid=("n_valid", "median"),
+        builtup_share=("builtup_share", "median"),
+        ndvi_mean=("ndvi_mean", "median"),
+        n_months=("builtup_share", "size"),
+    ).reset_index()
+    out = out[out["n_months"] > len(frames) / 2].copy()
+    for c in ("builtup_share", "ndvi_mean"):
+        out[c] = out[c].astype("float32")
+    return out, used
+
+
+def change_windows(
+    city: City,
+    months_a: list[str],
+    months_b: list[str],
+    out_root: Path,
+    res: int = 9,
+    threshold: float = 0.2,
+) -> tuple[pd.DataFrame, dict, Path]:
+    base = out_root / city.key
+    a, used_a = window_table(base, months_a, res)
+    b, used_b = window_table(base, months_b, res)
+    df = compare(a, b)
+    summary = summarize(df, threshold)
+    summary["months_a"], summary["months_b"] = used_a, used_b
+    stem = base / f"change_w{used_a[0]}to{used_a[-1]}_w{used_b[0]}to{used_b[-1]}_r{res}"
+    df.to_parquet(stem.with_suffix(".parquet"), compression="zstd", index=False)
+    hex_polygons(df).to_file(stem.with_suffix(".gpkg"), driver="GPKG")
+    return df, summary, stem
