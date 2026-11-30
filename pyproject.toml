@@ -20,7 +20,11 @@ where = ["src"]
 testpaths = ["tests"]
 markers = ["network: requires network access (STAC, R2)"]
 addopts = "-m 'not network'"
-filterwarnings = ["ignore:All-NaN slice encountered:RuntimeWarning"]
+filterwarnings = [
+    "ignore:All-NaN slice encountered:RuntimeWarning",
+    "ignore::PendingDeprecationWarning",
+    "ignore::DeprecationWarning:planetary_computer",
+]
 
 [tool.ruff]
 line-length = 100

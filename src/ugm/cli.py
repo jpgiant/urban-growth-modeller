@@ -11,10 +11,12 @@ import dask
 from dask.diagnostics import ProgressBar
 from rasterio.errors import NotGeoreferencedWarning
 
+from ugm.builtup import builtup_mask
 from ugm.composite import median_composite
 from ugm.config import ROOT, get_city, load_settings
 from ugm.indices import compute_indices
 from ugm.io_cog import (
+    builtup_raster,
     indices_int16,
     load_composite,
     rgb_uint8,
@@ -26,6 +28,8 @@ from ugm.load import load_s2, to_reflectance
 from ugm.mask import apply_scl_mask
 from ugm.s1 import load_s1, mean_db, search_s1, to_db
 from ugm.search import search_s2
+from ugm.tune import tune
+from ugm.validate import validate
 
 warnings.filterwarnings("ignore", "All-NaN slice encountered", RuntimeWarning)
 warnings.filterwarnings("ignore", category=NotGeoreferencedWarning)
@@ -85,6 +89,11 @@ def run(city_key: str, month: str, out_root: Path, refresh: bool = False) -> Pat
         print(f"VV median {float(s1['vv'].median()):.1f} dB, VH median {float(s1['vh'].median()):.1f} dB")
         write_cog(s1_raster(s1, city.epsg), out_dir / "s1_vv_vh.tif")
 
+    mask = builtup_mask(idx, settings["builtup"], s1)
+    share = float((mask == 1).sum() / (mask != 255).sum())
+    print(f"built-up share of valid pixels {share:.1%}")
+    write_cog(builtup_raster(mask, city.epsg), out_dir / "builtup.tif", resampling="nearest")
+
     print(f"wrote {out_dir} in {time.time() - t0:.0f} s")
     return out_dir
 
@@ -97,9 +106,39 @@ def main() -> None:
     r.add_argument("--month", required=True, help="YYYY-MM")
     r.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     r.add_argument("--refresh", action="store_true", help="ignore the cached Sentinel-2 composite")
+    v = sub.add_parser("validate", help="Compare the built-up mask with ESA WorldCover")
+    v.add_argument("--city", required=True)
+    v.add_argument("--month", required=True, help="YYYY-MM, in 2020 or 2021")
+    v.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    t = sub.add_parser("tune", help="Sweep built-up thresholds against ESA WorldCover")
+    t.add_argument("--city", required=True)
+    t.add_argument("--month", required=True, help="YYYY-MM, in 2020 or 2021")
+    t.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     a = p.parse_args()
     if a.cmd == "run":
         run(a.city, a.month, a.out, a.refresh)
+    elif a.cmd == "validate":
+        res = validate(get_city(a.city), a.month, a.out, ROOT / "docs")
+        print(f"{res['reference']}, {res['pixels']:,} pixels")
+        print(f"overall accuracy {res['overall_accuracy']:.1%}, precision {res['precision']:.1%}, "
+              f"recall {res['recall']:.1%}, F1 {res['f1']:.3f}")
+        print(f"built-up share: reference {res['reference_builtup_share']:.1%}, "
+              f"mask {res['predicted_builtup_share']:.1%}")
+        print(f"             reference built | reference other")
+        print(f"mask built   {res['tp']:>15,} | {res['fp']:>15,}")
+        print(f"mask other   {res['fn']:>15,} | {res['tn']:>15,}")
+    elif a.cmd == "tune":
+        res = tune(get_city(a.city), a.month, a.out, ROOT / "docs")
+        print(f"{res['reference']}; best 10 on the tuning half (F1, precision, recall)")
+        for r in res["top"]:
+            vv = "off" if r["vv_min_db"] is None else f"{r['vv_min_db']:g}"
+            print(f"  ndvi_max {r['ndvi_max']:.2f}  ndbi_min {r['ndbi_min']:+.2f}  vv_min_db {vv:>4}"
+                  f"  ->  {r['f1']:.3f}  {r['precision']:.3f}  {r['recall']:.3f}")
+        for name in ("current", "best"):
+            sc = res["scores"][name]
+            print(f"{name:8} tuning half F1 {sc['tuning_half']['f1']:.3f}, "
+                  f"test half F1 {sc['test_half']['f1']:.3f} "
+                  f"(precision {sc['test_half']['precision']:.3f}, recall {sc['test_half']['recall']:.3f})")
 
 
 if __name__ == "__main__":

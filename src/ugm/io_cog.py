@@ -59,11 +59,31 @@ def save_composite(comp: xr.Dataset, path: Path, epsg: int) -> Path:
     return path
 
 
-def load_composite(path: Path) -> xr.Dataset:
+def _read_bands(path: Path, nodata: float | None, scale: float) -> xr.Dataset:
     da = rioxarray.open_rasterio(path)
     names = da.attrs["long_name"]
-    refl = da.where(da != COMPOSITE_NODATA) / 10000
-    return xr.Dataset({n: refl.isel(band=i, drop=True).astype("float32") for i, n in enumerate(names)})
+    if nodata is not None:
+        da = da.where(da != nodata)
+    da = da / scale
+    return xr.Dataset({n: da.isel(band=i, drop=True).astype("float32") for i, n in enumerate(names)})
+
+
+def load_composite(path: Path) -> xr.Dataset:
+    return _read_bands(path, COMPOSITE_NODATA, 10000)
+
+
+def read_indices(path: Path) -> xr.Dataset:
+    return _read_bands(path, int(INT16_NODATA), 10000)
+
+
+def read_backscatter(path: Path) -> xr.Dataset:
+    return _read_bands(path, None, 1)
+
+
+def builtup_raster(mask: xr.DataArray, epsg: int) -> xr.DataArray:
+    out = mask.expand_dims(band=[1])
+    out.attrs = {"long_name": ("builtup",)}
+    return out.rio.write_crs(f"EPSG:{epsg}").rio.write_nodata(255)
 
 
 def write_cog(da: xr.DataArray, path: Path, resampling: str = "average") -> Path:
