@@ -14,45 +14,77 @@ from rasterio.errors import NotGeoreferencedWarning
 from ugm.composite import median_composite
 from ugm.config import ROOT, get_city, load_settings
 from ugm.indices import compute_indices
-from ugm.io_cog import indices_int16, rgb_uint8, write_cog
+from ugm.io_cog import (
+    indices_int16,
+    load_composite,
+    rgb_uint8,
+    s1_raster,
+    save_composite,
+    write_cog,
+)
 from ugm.load import load_s2, to_reflectance
 from ugm.mask import apply_scl_mask
+from ugm.s1 import load_s1, mean_db, search_s1, to_db
 from ugm.search import search_s2
 
 warnings.filterwarnings("ignore", "All-NaN slice encountered", RuntimeWarning)
 warnings.filterwarnings("ignore", category=NotGeoreferencedWarning)
 
 
-def run(city_key: str, month: str, out_root: Path) -> Path:
-    t0 = time.time()
-    city = get_city(city_key)
-    settings = load_settings()
-    bands = settings["s2"]["bands"]
+def s2_composite(city, month: str, settings: dict, cache: Path, refresh: bool):
+    """Monthly Sentinel-2 composite and its valid-pixel share; read from cache when present."""
+    if cache.exists() and not refresh:
+        print(f"using cached composite {cache}")
+        comp = load_composite(cache)
+        return comp, float(comp["red"].notnull().mean())
 
-    items = search_s2(city_key, month)
+    items = search_s2(city.key, month)
     if not items:
-        raise SystemExit(f"no Sentinel-2 scenes for {city_key} {month}")
-
-    ds = load_s2(items, city, bands)
+        raise SystemExit(f"no Sentinel-2 scenes for {city.key} {month}")
+    ds = load_s2(items, city, settings["s2"]["bands"])
     print(f"{len(items)} scenes -> {ds.sizes['time']} dates, grid {ds.sizes['y']} x {ds.sizes['x']}")
 
     ds = to_reflectance(ds, items)
     ds = apply_scl_mask(ds, settings["s2"]["scl_mask_classes"])
     comp, valid = median_composite(ds)
-
     with ProgressBar():
         comp, valid = dask.compute(comp, valid)
-    valid = float(valid)
+    save_composite(comp, cache, city.epsg)
+    return comp, float(valid)
 
+
+def s1_backscatter(city, month: str):
+    items = search_s1(city, month)
+    if not items:
+        print(f"no Sentinel-1 scenes for {city.key} {month}")
+        return None
+    print(f"{len(items)} Sentinel-1 scenes")
+    db = mean_db(to_db(load_s1(items, city)))
+    with ProgressBar():
+        return db.compute()
+
+
+def run(city_key: str, month: str, out_root: Path, refresh: bool = False) -> Path:
+    t0 = time.time()
+    city = get_city(city_key)
+    settings = load_settings()
+    out_dir = out_root / city_key / month
+    cache = ROOT / "data" / "cache" / city_key / month / "s2_composite.tif"
+
+    comp, valid = s2_composite(city, month, settings, cache, refresh)
     idx = compute_indices(comp)
     print(
         f"valid pixels {valid:.1%}, red median {float(comp['red'].median()):.3f}, "
         f"NDVI median {float(idx['ndvi'].median()):.2f}"
     )
-
-    out_dir = out_root / city_key / month
     write_cog(rgb_uint8(comp, city.epsg), out_dir / "s2_rgb.tif")
     write_cog(indices_int16(idx, city.epsg), out_dir / "indices.tif", resampling="nearest")
+
+    s1 = s1_backscatter(city, month)
+    if s1 is not None:
+        print(f"VV median {float(s1['vv'].median()):.1f} dB, VH median {float(s1['vh'].median()):.1f} dB")
+        write_cog(s1_raster(s1, city.epsg), out_dir / "s1_vv_vh.tif")
+
     print(f"wrote {out_dir} in {time.time() - t0:.0f} s")
     return out_dir
 
@@ -60,13 +92,14 @@ def run(city_key: str, month: str, out_root: Path) -> Path:
 def main() -> None:
     p = argparse.ArgumentParser(prog="ugm")
     sub = p.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run", help="Monthly Sentinel-2 composite and indices for one city")
+    r = sub.add_parser("run", help="Monthly composites and indices for one city")
     r.add_argument("--city", required=True)
     r.add_argument("--month", required=True, help="YYYY-MM")
     r.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    r.add_argument("--refresh", action="store_true", help="ignore the cached Sentinel-2 composite")
     a = p.parse_args()
     if a.cmd == "run":
-        run(a.city, a.month, a.out)
+        run(a.city, a.month, a.out, a.refresh)
 
 
 if __name__ == "__main__":

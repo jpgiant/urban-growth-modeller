@@ -36,6 +36,36 @@ def indices_int16(idx: xr.Dataset, epsg: int) -> xr.DataArray:
     return out.rio.write_crs(f"EPSG:{epsg}").rio.write_nodata(INT16_NODATA)
 
 
+def s1_raster(db: xr.Dataset, epsg: int) -> xr.DataArray:
+    """VV and VH in dB as float32; NaN = nodata."""
+    out = _stack(db, ["vv", "vh"]).astype("float32")
+    return out.rio.write_crs(f"EPSG:{epsg}").rio.write_nodata(np.nan)
+
+
+COMPOSITE_NODATA = 65535
+
+
+def save_composite(comp: xr.Dataset, path: Path, epsg: int) -> Path:
+    """Reflectance x 10000 as uint16, one band per variable."""
+    names = list(comp.data_vars)
+    stacked = _stack(comp, names)
+    dn = (stacked * 10000).round().clip(0, COMPOSITE_NODATA - 1).fillna(COMPOSITE_NODATA)
+    dn = dn.astype(np.uint16)
+    dn.attrs = {"long_name": tuple(names)}
+    dn = dn.rio.write_crs(f"EPSG:{epsg}").rio.write_nodata(COMPOSITE_NODATA)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dn.rio.to_raster(path, driver="GTiff", compress="DEFLATE", tiled=True)
+    return path
+
+
+def load_composite(path: Path) -> xr.Dataset:
+    da = rioxarray.open_rasterio(path)
+    names = da.attrs["long_name"]
+    refl = da.where(da != COMPOSITE_NODATA) / 10000
+    return xr.Dataset({n: refl.isel(band=i, drop=True).astype("float32") for i, n in enumerate(names)})
+
+
 def write_cog(da: xr.DataArray, path: Path, resampling: str = "average") -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
