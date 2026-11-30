@@ -1,0 +1,39 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "city": "mumbai",
+        "note": "bbox extent"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              72.78,
+              18.89
+            ],
+            [
+              73.05,
+              18.89
+            ],
+            [
+              73.05,
+              19.3
+            ],
+            [
+              72.78,
+              19.3
+            ],
+            [
+              72.78,
+              18.89
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+name: ugm
+channels: [conda-forge]
+dependencies:
+  - python=3.12
+  - gdal
+  - rasterio
+  - rioxarray
+  - xarray
+  - dask
+  - odc-stac
+  - pystac-client
+  - pystac
+  - planetary-computer
+  - shapely>=2.1
+  - geopandas
+  - pyarrow
+  - duckdb
+  - h3-py
+  - prefect
+  - boto3
+  - pydantic>=2
+  - rio-cogeo
+  - scikit-learn
+  - pytest
+  - ruff
+  - pip

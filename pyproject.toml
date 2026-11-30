@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ugm"
+version = "0.1.0"
+description = "Location-agnostic monthly urban growth monitor and modeller from open Sentinel-1/2 STAC data"
+requires-python = ">=3.11"
+# Runtime dependencies: environment.yml
+dependencies = []
+
+[project.scripts]
+ugm = "ugm.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: requires network access (STAC, R2)"]
+addopts = "-m 'not network'"
+filterwarnings = ["ignore:All-NaN slice encountered:RuntimeWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
