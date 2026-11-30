@@ -12,6 +12,7 @@ from dask.diagnostics import ProgressBar
 from rasterio.errors import NotGeoreferencedWarning
 
 from ugm.builtup import builtup_mask
+from ugm.change import change
 from ugm.composite import median_composite
 from ugm.config import ROOT, get_city, load_settings
 from ugm.indices import compute_indices
@@ -28,6 +29,7 @@ from ugm.load import load_s2, to_reflectance
 from ugm.mask import apply_scl_mask
 from ugm.s1 import load_s1, mean_db, search_s1, to_db
 from ugm.search import search_s2
+from ugm.stats import stats
 from ugm.tune import tune
 from ugm.validate import validate
 
@@ -114,6 +116,18 @@ def main() -> None:
     t.add_argument("--city", required=True)
     t.add_argument("--month", required=True, help="YYYY-MM, in 2020 or 2021")
     t.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    h = sub.add_parser("stats", help="Per-cell H3 statistics from a city-month's rasters")
+    h.add_argument("--city", required=True)
+    h.add_argument("--month", required=True, help="YYYY-MM")
+    h.add_argument("--res", type=int, default=9, help="H3 resolution")
+    h.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    c = sub.add_parser("change", help="Cell-by-cell built-up change between two months")
+    c.add_argument("--city", required=True)
+    c.add_argument("--from", dest="month_a", required=True, help="earlier month, YYYY-MM")
+    c.add_argument("--to", dest="month_b", required=True, help="later month, YYYY-MM")
+    c.add_argument("--res", type=int, default=9, help="H3 resolution")
+    c.add_argument("--threshold", type=float, default=0.2, help="share change counted as gain or loss")
+    c.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     a = p.parse_args()
     if a.cmd == "run":
         run(a.city, a.month, a.out, a.refresh)
@@ -139,6 +153,27 @@ def main() -> None:
             print(f"{name:8} tuning half F1 {sc['tuning_half']['f1']:.3f}, "
                   f"test half F1 {sc['test_half']['f1']:.3f} "
                   f"(precision {sc['test_half']['precision']:.3f}, recall {sc['test_half']['recall']:.3f})")
+    elif a.cmd == "stats":
+        t0 = time.time()
+        df, path = stats(get_city(a.city), a.month, a.out, a.res)
+        full = df["n_valid"] >= 0.5 * df["n_valid"].median()
+        weighted = float((df["builtup_share"] * df["n_valid"]).sum() / df["n_valid"].sum())
+        print(f"{len(df):,} cells at H3 resolution {a.res} ({int(full.sum()):,} with at least half the median pixel count)")
+        print(f"pixels per cell: min {df['n_valid'].min()}, median {int(df['n_valid'].median())}, "
+              f"max {df['n_valid'].max()}")
+        print(f"built-up share over all pixels {weighted:.1%}")
+        print(f"densest cells:\n{df.nlargest(5, 'builtup_share')[['cell_id', 'builtup_share', 'n_valid']].to_string(index=False)}")
+        print(f"wrote {path} and {path.with_suffix('.gpkg').name} in {time.time() - t0:.0f} s")
+    elif a.cmd == "change":
+        df, sm, stem = change(get_city(a.city), a.month_a, a.month_b, a.out, a.res, a.threshold)
+        pc = sm["percentiles"]
+        print(f"{a.city} {a.month_a} -> {a.month_b}: {sm['cells']:,} cells compared")
+        print(f"net built-up change {sm['net_builtup_km2']:+.1f} km2, mean cell change {sm['mean_delta']:+.3f}")
+        print("cell change percentiles: " + ", ".join(f"{k} {v:+.3f}" for k, v in pc.items()))
+        print(f"cells gaining more than {sm['threshold']:.0%}: {sm['gained']:,}; losing more than {sm['threshold']:.0%}: {sm['lost']:,}")
+        top = df.nlargest(10, "builtup_delta")[["cell_id", "lat", "lon", "builtup_share_a", "builtup_share_b", "builtup_delta"]]
+        print(f"largest gains:\n{top.to_string(index=False, float_format=lambda v: f'{v:.3f}')}")
+        print(f"wrote {stem.name}.parquet and {stem.name}.gpkg in {stem.parent}")
 
 
 if __name__ == "__main__":

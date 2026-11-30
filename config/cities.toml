@@ -12,6 +12,17 @@ start       = "2024-01"
 dry_months  = [11, 12, 1, 2, 3, 4, 5]
 admin_level = "ADM3"
 
+[cities.surat]
+name        = "Surat"
+country     = "IN"
+bbox        = [72.62, 21.05, 72.98, 21.37]   # city, Hazira, Sachin and Tapi estuary, ~37 x 35 km
+epsg        = 32643                           # UTM 43N
+resolution  = 10
+baseline    = "2019-01"
+start       = "2024-01"
+dry_months  = [11, 12, 1, 2, 3, 4, 5]
+admin_level = "ADM3"
+
 [cities.dubai]
 name        = "Dubai"
 country     = "AE"
