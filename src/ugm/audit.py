@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 COLUMNS = ["n_valid", "builtup_share", "ndvi_mean", "vv_mean_db"]
+OPEN, BUILT = 0.05, 0.9
 
 
 def month_row(month: str, df: pd.DataFrame) -> dict:
@@ -20,17 +21,19 @@ def month_row(month: str, df: pd.DataFrame) -> dict:
         "builtup_share": float((df["builtup_share"] * w).sum() / total),
         "ndvi_mean": float((df["ndvi_mean"] * w).sum() / total),
         "no_radar": float(df["vv_mean_db"].isna().mean()),
-        "vv_median_db": float(df["vv_mean_db"].median()),
+        "vv_open_db": float(df.loc[df["builtup_share"] < OPEN, "vv_mean_db"].median()),
+        "vv_built_db": float(df.loc[df["builtup_share"] > BUILT, "vv_mean_db"].median()),
     }
 
 
 def flag_months(
     table: pd.DataFrame, jump: float = 0.03, fill: float = 0.98, radar: float = 0.05, drift: float = 1.5
 ) -> pd.DataFrame:
-    """Add a flags column: short coverage, missing radar, radar level off the series median, or a large step."""
+    """Add a flags column: short coverage, missing radar, radar level of open or built-up cells off the series median, or a large step."""
     t = table.sort_values("month").reset_index(drop=True)
-    step = t["builtup_share"].diff().abs()
-    vv_ref = t["vv_median_db"].median()
+    gap = pd.PeriodIndex(t["month"], freq="M").astype("int64")
+    step = t["builtup_share"].diff().abs().where(pd.Series(gap).diff() == 1)
+    ref = {c: t[c].median() for c in ("vv_open_db", "vv_built_db")}
     flags = []
     for i, r in t.iterrows():
         f = []
@@ -40,7 +43,7 @@ def flag_months(
             f.append("few cells")
         if r["no_radar"] > radar:
             f.append("no radar")
-        if abs(r["vv_median_db"] - vv_ref) > drift:
+        if any(abs(r[c] - ref[c]) > drift for c in ref):
             f.append("radar level")
         if step[i] > jump:
             f.append("share jump")

@@ -61,5 +61,5 @@ def test_evaluate_scores_each_city(monkeypatch, tmp_path):
     valid = np.ones((2, 2), dtype=bool)
     monkeypatch.setattr(tune_mod, "load_arrays", lambda c, m, o: (arrays, ref, valid, 2021))
     monkeypatch.setattr(tune_mod, "block_split", lambda shape: np.zeros(shape, dtype=bool))
-    rows = tune_mod.evaluate([get_city("surat")], "2021-01", tmp_path, {"ndvi_max": 0.5})
+    rows = tune_mod.evaluate([get_city("mumbai")], "2021-01", tmp_path, {"ndvi_max": 0.5})
     assert rows[0]["candidate"]["tp"] == 2 and rows[0]["current"]["tp"] == 1

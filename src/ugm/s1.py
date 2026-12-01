@@ -43,3 +43,20 @@ def to_db(ds: xr.Dataset) -> xr.Dataset:
 
 def mean_db(ds: xr.Dataset) -> xr.Dataset:
     return ds.chunk({"time": -1}).mean(dim="time", skipna=True)
+
+
+def scene_table(items: list) -> list[dict]:
+    """Acquisition details of Sentinel-1 items, oldest first."""
+    rows = []
+    for it in sorted(items, key=lambda i: i.datetime):
+        p = it.properties
+        rows.append(
+            {
+                "date": f"{it.datetime:%Y-%m-%d %H:%M}",
+                "platform": str(p.get("platform", "")).upper().replace("SENTINEL-1", "S1"),
+                "orbit": p.get("sat:orbit_state", ""),
+                "rel_orbit": p.get("sat:relative_orbit", ""),
+                "mode": p.get("sar:instrument_mode", ""),
+            }
+        )
+    return rows

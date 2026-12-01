@@ -44,3 +44,29 @@ def test_window_table_median(tmp_path):
     row = out.set_index("cell_id").loc["c1"]
     assert np.isclose(row["builtup_share"], 0.175)
     assert row["n_months"] == 4
+
+
+def test_confirm_needs_matching_radar():
+    from ugm.change import confirm
+
+    a = table([("g", 0, 0, 1000, 0.1, 0.3), ("n", 0, 0, 1000, 0.5, 0.2), ("l", 0, 0, 1000, 0.6, 0.2)])
+    b = table([("g", 0, 0, 1000, 0.6, 0.2), ("n", 0, 0, 1000, 0.2, 0.3), ("l", 0, 0, 1000, 0.2, 0.2)])
+    a["vv_mean_db"] = [-12.0, -6.0, -5.0]
+    b["vv_mean_db"] = [-7.0, -6.5, -9.0]
+    m = confirm(compare(a, b), 1.0).set_index("cell_id")
+    assert m.loc["g", "confirmed"] and m.loc["l", "confirmed"]
+    assert not m.loc["n", "confirmed"]
+    s = summarize(m.reset_index())
+    assert abs(s["confirmed"]["net_km2"] - (0.5 - 0.4) * 1000 * 1e-4) < 1e-6
+    assert (s["confirmed"]["gained"], s["confirmed"]["lost"]) == (1, 1)
+
+
+def test_loss_needs_ndbi_fall():
+    from ugm.change import confirm
+
+    a = table([("real", 0, 0, 1000, 0.8, 0.2), ("rough", 0, 0, 1000, 0.8, 0.2)])
+    b = table([("real", 0, 0, 1000, 0.2, 0.3), ("rough", 0, 0, 1000, 0.2, 0.3)])
+    a["vv_mean_db"], b["vv_mean_db"] = [-3.0, -3.0], [-7.0, -7.0]
+    a["ndbi_mean"], b["ndbi_mean"] = [0.10, 0.04], [-0.10, 0.04]
+    m = confirm(compare(a, b)).set_index("cell_id")
+    assert m.loc["real", "confirmed"] and not m.loc["rough", "confirmed"]

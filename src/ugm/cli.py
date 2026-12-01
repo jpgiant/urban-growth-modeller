@@ -28,8 +28,9 @@ from ugm.io_cog import (
 )
 from ugm.load import load_s2, to_reflectance
 from ugm.months import parse_window, plan_months
+from ugm.radar import radar_check
 from ugm.mask import apply_scl_mask
-from ugm.s1 import load_s1, mean_db, search_s1, to_db
+from ugm.s1 import load_s1, mean_db, scene_table, search_s1, to_db
 from ugm.search import search_s2
 from ugm.stats import compute_stats, stats, write_stats
 from ugm.tune import evaluate, tune
@@ -125,6 +126,10 @@ def print_change(title: str, df, sm: dict, stem: Path) -> None:
     print("cell change percentiles: " + ", ".join(f"{k} {v:+.3f}" for k, v in pc.items()))
     print(f"cells gaining more than {sm['threshold']:.0%}: {sm['gained']:,}; "
           f"losing more than {sm['threshold']:.0%}: {sm['lost']:,}")
+    if "confirmed" in sm:
+        c = sm["confirmed"]
+        print(f"radar-confirmed: net {c['net_km2']:+.1f} km2 (gains {c['gain_km2']:+.1f}, losses {c['loss_km2']:+.1f}); "
+              f"cells gaining {c['gained']:,}, losing {c['lost']:,}")
     cols = ["cell_id", "lat", "lon", "builtup_share_a", "builtup_share_b", "builtup_delta"]
     top = df.nlargest(10, "builtup_delta")[cols]
     print("largest gains:\n" + top.to_string(index=False, float_format=lambda v: f"{v:.3f}"))
@@ -155,6 +160,15 @@ def main() -> None:
     e.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
                    help="candidate threshold, e.g. ndvi_max=0.45 (repeatable)")
     e.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    i = sub.add_parser("s1-info", help="List the Sentinel-1 scenes of one or more months (satellite, orbit)")
+    i.add_argument("--city", required=True)
+    i.add_argument("--months", required=True, help="comma-separated YYYY-MM")
+    rc = sub.add_parser("radar-check", help="Compare a cell variable (default VV) between two months over cells that did not change class")
+    rc.add_argument("--city", required=True)
+    rc.add_argument("--a", required=True, help="first month, YYYY-MM")
+    rc.add_argument("--b", required=True, help="second month, YYYY-MM")
+    rc.add_argument("--var", default="vv_mean_db", help="H3 column to compare, e.g. ndvi_mean")
+    rc.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     h = sub.add_parser("stats", help="Per-cell H3 statistics from a city-month's rasters")
     h.add_argument("--city", required=True)
     h.add_argument("--month", required=True, help="YYYY-MM")
@@ -166,6 +180,8 @@ def main() -> None:
     c.add_argument("--to", dest="month_b", required=True, help="later month, YYYY-MM")
     c.add_argument("--res", type=int, default=9, help="H3 resolution")
     c.add_argument("--threshold", type=float, default=0.2, help="share change counted as gain or loss")
+    c.add_argument("--confirm-vv", type=float, default=1.0, help="VV change in dB that confirms a gain or loss; negative disables")
+    c.add_argument("--confirm-ndbi", type=float, default=0.05, help="NDBI fall also required to confirm a loss")
     c.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     b = sub.add_parser("backfill", help="Run a range of months for one city (Prefect flow)")
     b.add_argument("--city", required=True)
@@ -186,6 +202,8 @@ def main() -> None:
     w.add_argument("--all-months", action="store_true", help="include months outside dry_months")
     w.add_argument("--res", type=int, default=9, help="H3 resolution")
     w.add_argument("--threshold", type=float, default=0.2, help="share change counted as gain or loss")
+    w.add_argument("--confirm-vv", type=float, default=1.0, help="VV change in dB that confirms a gain or loss; negative disables")
+    w.add_argument("--confirm-ndbi", type=float, default=0.05, help="NDBI fall also required to confirm a loss")
     w.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     a = p.parse_args()
     if a.cmd == "run":
@@ -202,7 +220,8 @@ def main() -> None:
         show = t.assign(
             builtup_share=(t["builtup_share"] * 100).round(1),
             ndvi_mean=t["ndvi_mean"].round(3),
-            vv_median_db=t["vv_median_db"].round(2),
+            vv_open_db=t["vv_open_db"].round(2),
+            vv_built_db=t["vv_built_db"].round(2),
             no_radar=(t["no_radar"] * 100).round(1),
         ).rename(columns={"builtup_share": "builtup_%", "no_radar": "no_radar_%"})
         print(show.to_string(index=False))
@@ -247,6 +266,22 @@ def main() -> None:
                   f"{d['f1']:7.3f} {d['precision']:6.3f} {d['recall']:6.3f} | {d['f1'] - c['f1']:+7.3f}")
         mean = lambda k, w: sum(r[w][k] for r in rows) / len(rows)
         print(f"{'mean':10} {mean('f1', 'current'):7.3f} {'':6} {'':6} | {mean('f1', 'candidate'):7.3f}")
+    elif a.cmd == "radar-check":
+        t = radar_check(a.city, a.a, a.b, a.out, a.var)
+        print(f"{a.city}: median cell {a.var} in {a.a} and {a.b}; diff = paired median of ({a.b} - {a.a})")
+        print(t.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
+    elif a.cmd == "s1-info":
+        city = get_city(a.city)
+        for month in (m.strip() for m in a.months.split(",")):
+            rows = scene_table(search_s1(city, month))
+            print(f"{a.city} {month}: {len(rows)} Sentinel-1 scenes")
+            for r in rows:
+                print(f"  {r['date']}  {r['platform']:<4} {r['orbit']:<11} relative orbit {r['rel_orbit']}  {r['mode']}")
+            groups = {}
+            for r in rows:
+                key = (r["platform"], r["orbit"], r["rel_orbit"])
+                groups[key] = groups.get(key, 0) + 1
+            print("  groups: " + "; ".join(f"{k[0]} {k[1]} orbit {k[2]} x{v}" for k, v in sorted(groups.items())))
     elif a.cmd == "stats":
         t0 = time.time()
         df, path = stats(get_city(a.city), a.month, a.out, a.res)
@@ -259,13 +294,17 @@ def main() -> None:
         print(f"densest cells:\n{df.nlargest(5, 'builtup_share')[['cell_id', 'builtup_share', 'n_valid']].to_string(index=False)}")
         print(f"wrote {path} and {path.with_suffix('.gpkg').name} in {time.time() - t0:.0f} s")
     elif a.cmd == "change":
-        df, sm, stem = change(get_city(a.city), a.month_a, a.month_b, a.out, a.res, a.threshold)
+        df, sm, stem = change(
+            get_city(a.city), a.month_a, a.month_b, a.out, a.res, a.threshold, a.confirm_vv if a.confirm_vv >= 0 else None, a.confirm_ndbi
+        )
         print_change(f"{a.city} {a.month_a} -> {a.month_b}", df, sm, stem)
     elif a.cmd == "season-change":
         city = get_city(a.city)
         wa = plan_months(city, *parse_window(a.a), only_dry=not a.all_months)
         wb = plan_months(city, *parse_window(a.b), only_dry=not a.all_months)
-        df, sm, stem = change_windows(city, wa, wb, a.out, a.res, a.threshold)
+        df, sm, stem = change_windows(
+            city, wa, wb, a.out, a.res, a.threshold, a.confirm_vv if a.confirm_vv >= 0 else None, a.confirm_ndbi
+        )
         print(f"window A: {len(sm['months_a'])} months {sm['months_a'][0]} to {sm['months_a'][-1]}; "
               f"window B: {len(sm['months_b'])} months {sm['months_b'][0]} to {sm['months_b'][-1]}")
         print_change(f"{a.city} season median", df, sm, stem)

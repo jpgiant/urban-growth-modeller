@@ -43,7 +43,7 @@ def test_bad_month_is_rejected():
 def test_builtup_override_merges_over_global():
     cities = load_cities()
     base = load_settings()["builtup"]
-    assert builtup_params(cities["surat"]) == base
+    assert builtup_params(cities["mumbai"]) == base
     dubai = builtup_params(cities["dubai"])
     assert dubai["vv_min_db"] == -11.0 and dubai["ndbi_min"] == base["ndbi_min"]
 

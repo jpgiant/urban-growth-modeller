@@ -21,23 +21,43 @@ def compare(a: pd.DataFrame, b: pd.DataFrame, min_fill: float = 0.5) -> pd.DataF
     full = min_fill * max(a["n_valid"].median(), b["n_valid"].median())
     a = a[a["n_valid"] >= full]
     b = b[b["n_valid"] >= full]
-    m = a[["cell_id", "lat", "lon", "n_valid", "builtup_share", "ndvi_mean"]].merge(
-        b[["cell_id", "n_valid", "builtup_share", "ndvi_mean"]],
+    extra = [c for c in ("vv_mean_db", "ndbi_mean") if c in a and c in b]
+    m = a[["cell_id", "lat", "lon", "n_valid", "builtup_share", "ndvi_mean", *extra]].merge(
+        b[["cell_id", "n_valid", "builtup_share", "ndvi_mean", *extra]],
         on="cell_id",
         suffixes=("_a", "_b"),
     )
     m["builtup_delta"] = (m["builtup_share_b"] - m["builtup_share_a"]).astype("float32")
     m["ndvi_delta"] = (m["ndvi_mean_b"] - m["ndvi_mean_a"]).astype("float32")
+    if "vv_mean_db" in extra:
+        m["vv_delta_db"] = (m["vv_mean_db_b"] - m["vv_mean_db_a"]).astype("float32")
+    if "ndbi_mean" in extra:
+        m["ndbi_delta"] = (m["ndbi_mean_b"] - m["ndbi_mean_a"]).astype("float32")
     m["builtup_km2_delta"] = (
         m["builtup_delta"] * m[["n_valid_a", "n_valid_b"]].mean(axis=1) * PIXEL_KM2
     ).astype("float32")
     return m
 
 
+def confirm(df: pd.DataFrame, vv_db: float = 1.0, ndbi_loss: float = 0.05) -> pd.DataFrame:
+    """Mark share changes backed by other evidence.
+
+    Gains need a VV rise of at least vv_db. Losses need a VV fall of at least vv_db and,
+    when NDBI is present, an NDBI fall of at least ndbi_loss. Cells without radar are not confirmed.
+    """
+    d, dv = df["builtup_delta"], df["vv_delta_db"]
+    loss = (d < 0) & (dv <= -vv_db)
+    if "ndbi_delta" in df:
+        loss &= df["ndbi_delta"] <= -ndbi_loss
+    df["confirmed"] = ((d > 0) & (dv >= vv_db)) | loss
+    df["builtup_km2_confirmed"] = df["builtup_km2_delta"].where(df["confirmed"], 0.0).astype("float32")
+    return df
+
+
 def summarize(df: pd.DataFrame, threshold: float = 0.2) -> dict:
     d = df["builtup_delta"]
     q = d.quantile([0.05, 0.25, 0.5, 0.75, 0.95])
-    return {
+    out = {
         "cells": int(len(df)),
         "net_builtup_km2": float(df["builtup_km2_delta"].sum()),
         "mean_delta": float(d.mean()),
@@ -46,6 +66,16 @@ def summarize(df: pd.DataFrame, threshold: float = 0.2) -> dict:
         "lost": int((d < -threshold).sum()),
         "threshold": threshold,
     }
+    if "confirmed" in df:
+        c, k = df["confirmed"], df["builtup_km2_confirmed"]
+        out["confirmed"] = {
+            "net_km2": float(k.sum()),
+            "gain_km2": float(k[k > 0].sum()),
+            "loss_km2": float(k[k < 0].sum()),
+            "gained": int((c & (d > threshold)).sum()),
+            "lost": int((c & (d < -threshold)).sum()),
+        }
+    return out
 
 
 def change(
@@ -55,11 +85,15 @@ def change(
     out_root: Path,
     res: int = 9,
     threshold: float = 0.2,
+    confirm_vv: float | None = 1.0,
+    confirm_ndbi: float = 0.05,
 ) -> tuple[pd.DataFrame, dict, Path]:
     base = out_root / city.key
     a = pd.read_parquet(base / month_a / f"h3_r{res}.parquet")
     b = pd.read_parquet(base / month_b / f"h3_r{res}.parquet")
     df = compare(a, b)
+    if confirm_vv is not None and "vv_delta_db" in df:
+        df = confirm(df, confirm_vv, confirm_ndbi)
     summary = summarize(df, threshold)
     stem = base / f"change_{month_a}_{month_b}_r{res}"
     df.to_parquet(stem.with_suffix(".parquet"), compression="zstd", index=False)
@@ -69,12 +103,13 @@ def change(
 
 def window_table(base: Path, months: list[str], res: int = 9) -> tuple[pd.DataFrame, list[str]]:
     """Per-cell median over a window of months; cells seen in most of the months only."""
-    cols = ["cell_id", "lat", "lon", "n_valid", "builtup_share", "ndvi_mean"]
+    cols = ["cell_id", "lat", "lon", "n_valid", "builtup_share", "ndvi_mean", "vv_mean_db", "ndbi_mean"]
     frames, used = [], []
     for m in months:
         f = base / m / f"h3_r{res}.parquet"
         if f.exists():
-            frames.append(pd.read_parquet(f, columns=cols))
+            t = pd.read_parquet(f)
+            frames.append(t[[c for c in cols if c in t]])
             used.append(m)
     if len(frames) < 3:
         raise SystemExit(f"need at least 3 monthly tables in the window, found {len(frames)}")
@@ -85,11 +120,13 @@ def window_table(base: Path, months: list[str], res: int = 9) -> tuple[pd.DataFr
         n_valid=("n_valid", "median"),
         builtup_share=("builtup_share", "median"),
         ndvi_mean=("ndvi_mean", "median"),
+        **{c: (c, "median") for c in ("vv_mean_db", "ndbi_mean") if all(c in f for f in frames)},
         n_months=("builtup_share", "size"),
     ).reset_index()
     out = out[out["n_months"] > len(frames) / 2].copy()
-    for c in ("builtup_share", "ndvi_mean"):
-        out[c] = out[c].astype("float32")
+    for c in ("builtup_share", "ndvi_mean", "vv_mean_db", "ndbi_mean"):
+        if c in out:
+            out[c] = out[c].astype("float32")
     return out, used
 
 
@@ -100,11 +137,15 @@ def change_windows(
     out_root: Path,
     res: int = 9,
     threshold: float = 0.2,
+    confirm_vv: float | None = 1.0,
+    confirm_ndbi: float = 0.05,
 ) -> tuple[pd.DataFrame, dict, Path]:
     base = out_root / city.key
     a, used_a = window_table(base, months_a, res)
     b, used_b = window_table(base, months_b, res)
     df = compare(a, b)
+    if confirm_vv is not None and "vv_delta_db" in df:
+        df = confirm(df, confirm_vv, confirm_ndbi)
     summary = summarize(df, threshold)
     summary["months_a"], summary["months_b"] = used_a, used_b
     stem = base / f"change_w{used_a[0]}to{used_a[-1]}_w{used_b[0]}to{used_b[-1]}_r{res}"
