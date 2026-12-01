@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ugm.config import City, load_settings
+from ugm.config import City, builtup_params
 from ugm.io_cog import read_backscatter, read_indices
 from ugm.validate import BUILTUP_CLASS, confusion, load_worldcover
 
@@ -86,7 +86,7 @@ def tune(city: City, month: str, out_root: Path, docs_dir: Path) -> dict:
     year = int(month[:4])
     if year not in (2020, 2021):
         raise SystemExit("WorldCover covers 2020 and 2021; use a month in one of those years")
-    base = load_settings()["builtup"]
+    base = builtup_params(city)
     src = out_root / city.key / month
     idx = read_indices(src / "indices.tif")
     s1 = read_backscatter(src / "s1_vv_vh.tif")

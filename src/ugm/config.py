@@ -9,6 +9,7 @@ from pydantic import BaseModel, field_validator, model_validator
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
+BUILTUP_KEYS = {"ndvi_max", "ndbi_min", "mndwi_max", "vv_min_db"}
 
 
 class City(BaseModel):
@@ -23,6 +24,15 @@ class City(BaseModel):
     dry_months: list[int]
     admin_level: str = "ADM2"
     aoi_file: str | None = None
+    builtup: dict[str, float] = {}
+
+    @field_validator("builtup")
+    @classmethod
+    def _builtup_keys(cls, v):
+        bad = set(v) - BUILTUP_KEYS
+        if bad:
+            raise ValueError(f"unknown built-up override(s) {sorted(bad)}; allowed: {sorted(BUILTUP_KEYS)}")
+        return v
 
     @field_validator("bbox")
     @classmethod
@@ -81,3 +91,9 @@ def get_city(key: str, path: Path | None = None) -> City:
 def load_settings(path: Path | None = None) -> dict:
     path = path or CONFIG_DIR / "settings.toml"
     return tomllib.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def builtup_params(city: City, settings: dict | None = None) -> dict:
+    """Global built-up thresholds with the city's overrides applied."""
+    base = (settings or load_settings())["builtup"]
+    return {**base, **city.builtup}

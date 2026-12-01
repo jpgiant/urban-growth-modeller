@@ -15,7 +15,7 @@ from ugm.audit import audit
 from ugm.builtup import builtup_mask
 from ugm.change import change, change_windows
 from ugm.composite import median_composite
-from ugm.config import ROOT, get_city, load_settings
+from ugm.config import ROOT, builtup_params, get_city, load_settings
 from ugm.indices import compute_indices
 from ugm.io_cog import (
     builtup_raster,
@@ -104,7 +104,7 @@ def run(
         if not lite:
             write_cog(s1_raster(s1, city.epsg), out_dir / "s1_vv_vh.tif")
 
-    mask = builtup_mask(idx, settings["builtup"], s1)
+    mask = builtup_mask(idx, builtup_params(city, settings), s1)
     share = float((mask == 1).sum() / (mask != 255).sum())
     print(f"built-up share of valid pixels {share:.1%}")
     write_cog(builtup_raster(mask, city.epsg), out_dir / "builtup.tif", resampling="nearest")
