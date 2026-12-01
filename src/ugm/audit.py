@@ -20,13 +20,17 @@ def month_row(month: str, df: pd.DataFrame) -> dict:
         "builtup_share": float((df["builtup_share"] * w).sum() / total),
         "ndvi_mean": float((df["ndvi_mean"] * w).sum() / total),
         "no_radar": float(df["vv_mean_db"].isna().mean()),
+        "vv_median_db": float(df["vv_mean_db"].median()),
     }
 
 
-def flag_months(table: pd.DataFrame, jump: float = 0.03, fill: float = 0.98, radar: float = 0.05) -> pd.DataFrame:
-    """Add a flags column: short coverage, missing radar, or a large step from the previous month."""
+def flag_months(
+    table: pd.DataFrame, jump: float = 0.03, fill: float = 0.98, radar: float = 0.05, drift: float = 1.5
+) -> pd.DataFrame:
+    """Add a flags column: short coverage, missing radar, radar level off the series median, or a large step."""
     t = table.sort_values("month").reset_index(drop=True)
     step = t["builtup_share"].diff().abs()
+    vv_ref = t["vv_median_db"].median()
     flags = []
     for i, r in t.iterrows():
         f = []
@@ -36,6 +40,8 @@ def flag_months(table: pd.DataFrame, jump: float = 0.03, fill: float = 0.98, rad
             f.append("few cells")
         if r["no_radar"] > radar:
             f.append("no radar")
+        if abs(r["vv_median_db"] - vv_ref) > drift:
+            f.append("radar level")
         if step[i] > jump:
             f.append("share jump")
         flags.append(", ".join(f))

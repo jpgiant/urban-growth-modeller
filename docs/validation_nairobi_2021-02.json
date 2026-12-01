@@ -1,0 +1,16 @@
+{
+  "tp": 2057057,
+  "fp": 608205,
+  "fn": 619801,
+  "tn": 5007897,
+  "pixels": 8292960,
+  "overall_accuracy": 0.8519218710810132,
+  "precision": 0.7718029221892632,
+  "recall": 0.7684595148491253,
+  "f1": 0.7701275897958114,
+  "reference_builtup_share": 0.32278679747641376,
+  "predicted_builtup_share": 0.3213885030194285,
+  "city": "nairobi",
+  "month": "2021-02",
+  "reference": "ESA WorldCover 2021"
+}

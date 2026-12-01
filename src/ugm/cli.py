@@ -202,6 +202,7 @@ def main() -> None:
         show = t.assign(
             builtup_share=(t["builtup_share"] * 100).round(1),
             ndvi_mean=t["ndvi_mean"].round(3),
+            vv_median_db=t["vv_median_db"].round(2),
             no_radar=(t["no_radar"] * 100).round(1),
         ).rename(columns={"builtup_share": "builtup_%", "no_radar": "no_radar_%"})
         print(show.to_string(index=False))

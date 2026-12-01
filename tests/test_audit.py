@@ -37,3 +37,12 @@ def test_flags_jump_and_missing_radar():
     assert flags["2024-01"] == "" and flags["2024-02"] == ""
     assert "share jump" in flags["2024-03"]
     assert "no radar" in flags["2024-04"]
+
+
+def test_flags_radar_level_drift():
+    rows = [month_row(f"2024-0{i}", cells(0.2, vv=-9.0)) for i in (1, 2, 3)]
+    rows.append(month_row("2024-04", cells(0.2, vv=-12.5)))
+    t = flag_months(pd.DataFrame(rows))
+    flags = dict(zip(t["month"], t["flags"]))
+    assert flags["2024-02"] == ""
+    assert "radar level" in flags["2024-04"]
