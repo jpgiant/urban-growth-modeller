@@ -15,7 +15,7 @@ from ugm.audit import audit
 from ugm.builtup import builtup_mask
 from ugm.change import change, change_windows
 from ugm.composite import median_composite
-from ugm.config import ROOT, builtup_params, get_city, load_settings
+from ugm.config import BUILTUP_KEYS, ROOT, builtup_params, get_city, load_settings
 from ugm.indices import compute_indices
 from ugm.io_cog import (
     builtup_raster,
@@ -32,7 +32,7 @@ from ugm.mask import apply_scl_mask
 from ugm.s1 import load_s1, mean_db, search_s1, to_db
 from ugm.search import search_s2
 from ugm.stats import compute_stats, stats, write_stats
-from ugm.tune import tune
+from ugm.tune import evaluate, tune
 from ugm.validate import validate
 
 warnings.filterwarnings("ignore", "All-NaN slice encountered", RuntimeWarning)
@@ -149,6 +149,12 @@ def main() -> None:
     t.add_argument("--city", required=True)
     t.add_argument("--month", required=True, help="YYYY-MM, in 2020 or 2021")
     t.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    e = sub.add_parser("evaluate", help="Score a shared threshold set against each city's own, on cached rasters")
+    e.add_argument("--cities", required=True, help="comma-separated city keys")
+    e.add_argument("--month", required=True, help="YYYY-MM, in 2020 or 2021")
+    e.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+                   help="candidate threshold, e.g. ndvi_max=0.45 (repeatable)")
+    e.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     h = sub.add_parser("stats", help="Per-cell H3 statistics from a city-month's rasters")
     h.add_argument("--city", required=True)
     h.add_argument("--month", required=True, help="YYYY-MM")
@@ -223,6 +229,23 @@ def main() -> None:
             print(f"{name:8} tuning half F1 {sc['tuning_half']['f1']:.3f}, "
                   f"test half F1 {sc['test_half']['f1']:.3f} "
                   f"(precision {sc['test_half']['precision']:.3f}, recall {sc['test_half']['recall']:.3f})")
+    elif a.cmd == "evaluate":
+        overrides = {}
+        for item in a.overrides:
+            key, _, value = item.partition("=")
+            if key not in BUILTUP_KEYS or not value:
+                raise SystemExit(f"--set expects KEY=VALUE with KEY in {sorted(BUILTUP_KEYS)}, got {item!r}")
+            overrides[key] = float(value)
+        cities = [get_city(k.strip()) for k in a.cities.split(",")]
+        rows = evaluate(cities, a.month, a.out, overrides)
+        print(f"test half, {a.month}; candidate = global thresholds with {overrides or 'no changes'}")
+        print(f"{'city':10} {'own F1':>7} {'P':>6} {'R':>6} | {'cand F1':>7} {'P':>6} {'R':>6} | {'dF1':>7}")
+        for r in rows:
+            c, d = r["current"], r["candidate"]
+            print(f"{r['city']:10} {c['f1']:7.3f} {c['precision']:6.3f} {c['recall']:6.3f} | "
+                  f"{d['f1']:7.3f} {d['precision']:6.3f} {d['recall']:6.3f} | {d['f1'] - c['f1']:+7.3f}")
+        mean = lambda k, w: sum(r[w][k] for r in rows) / len(rows)
+        print(f"{'mean':10} {mean('f1', 'current'):7.3f} {'':6} {'':6} | {mean('f1', 'candidate'):7.3f}")
     elif a.cmd == "stats":
         t0 = time.time()
         df, path = stats(get_city(a.city), a.month, a.out, a.res)

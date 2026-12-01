@@ -48,3 +48,7 @@ baseline    = "2019-01"
 start       = "2024-01"
 dry_months  = [1, 2, 6, 7, 8, 9]
 admin_level = "ADM2"
+
+[cities.nairobi.builtup]                      # override of settings.toml, tuned on 2021-01 vs WorldCover
+ndvi_max    = 0.45
+vv_min_db   = -9.0

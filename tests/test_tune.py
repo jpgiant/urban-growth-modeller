@@ -45,3 +45,21 @@ def test_sweep_radar_veto():
     best = sweep(ndvi, ndbi, mndwi, vv, ref, 0.0, grid)[0]
     assert best["vv_min_db"] == -10.0
     assert best["f1"] == 1.0
+
+
+def test_evaluate_scores_each_city(monkeypatch, tmp_path):
+    import ugm.tune as tune_mod
+    from ugm.config import get_city
+
+    arrays = {
+        "ndvi": np.array([[0.1, 0.4], [0.1, 0.4]], dtype="float32"),
+        "ndbi": np.full((2, 2), 0.1, dtype="float32"),
+        "mndwi": np.full((2, 2), -0.5, dtype="float32"),
+        "vv": np.full((2, 2), -5.0, dtype="float32"),
+    }
+    ref = np.array([[True, True], [False, False]])
+    valid = np.ones((2, 2), dtype=bool)
+    monkeypatch.setattr(tune_mod, "load_arrays", lambda c, m, o: (arrays, ref, valid, 2021))
+    monkeypatch.setattr(tune_mod, "block_split", lambda shape: np.zeros(shape, dtype=bool))
+    rows = tune_mod.evaluate([get_city("surat")], "2021-01", tmp_path, {"ndvi_max": 0.5})
+    assert rows[0]["candidate"]["tp"] == 2 and rows[0]["current"]["tp"] == 1

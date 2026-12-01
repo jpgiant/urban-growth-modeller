@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ugm.config import City, builtup_params
+from ugm.config import City, builtup_params, load_settings
 from ugm.io_cog import read_backscatter, read_indices
 from ugm.validate import BUILTUP_CLASS, confusion, load_worldcover
 
@@ -82,21 +82,43 @@ def _score(arrays: dict, ref: np.ndarray, sel: np.ndarray, params: dict) -> dict
     return confusion(pred, ref[sel], np.ones(pred.shape, dtype=bool))
 
 
-def tune(city: City, month: str, out_root: Path, docs_dir: Path) -> dict:
+def load_arrays(city: City, month: str, out_root: Path):
+    """Index and radar arrays, WorldCover built-up reference and the valid-pixel mask."""
     year = int(month[:4])
     if year not in (2020, 2021):
         raise SystemExit("WorldCover covers 2020 and 2021; use a month in one of those years")
-    base = builtup_params(city)
     src = out_root / city.key / month
     idx = read_indices(src / "indices.tif")
     s1 = read_backscatter(src / "s1_vv_vh.tif")
     ref = load_worldcover(city, year).values == BUILTUP_CLASS
     if idx["ndvi"].shape != ref.shape or s1["vv"].shape != ref.shape:
         raise SystemExit("grid mismatch between indices, radar and WorldCover")
-
     arrays = {k: idx[k].values for k in ("ndvi", "ndbi", "mndwi")}
     arrays["vv"] = s1["vv"].values
     valid = ~np.isnan(arrays["ndvi"]) & ~np.isnan(arrays["ndbi"]) & ~np.isnan(arrays["mndwi"])
+    return arrays, ref, valid, year
+
+
+def evaluate(cities: list[City], month: str, out_root: Path, overrides: dict) -> list[dict]:
+    """Score each city's own thresholds and one shared candidate on the test half."""
+    shared = {**load_settings()["builtup"], **overrides}
+    rows = []
+    for city in cities:
+        arrays, ref, valid, _ = load_arrays(city, month, out_root)
+        sel = valid & ~block_split(ref.shape)
+        rows.append(
+            {
+                "city": city.key,
+                "current": _score(arrays, ref, sel, builtup_params(city)),
+                "candidate": _score(arrays, ref, sel, shared),
+            }
+        )
+    return rows
+
+
+def tune(city: City, month: str, out_root: Path, docs_dir: Path) -> dict:
+    base = builtup_params(city)
+    arrays, ref, valid, year = load_arrays(city, month, out_root)
     half = block_split(ref.shape)
     tune_sel = valid & half
     test_sel = valid & ~half
