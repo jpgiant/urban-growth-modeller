@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import time
 import warnings
 from pathlib import Path
@@ -11,13 +12,14 @@ import dask
 from dask.diagnostics import ProgressBar
 from rasterio.errors import NotGeoreferencedWarning
 
+from ugm import catalog, store
 from ugm.admin import admin
 from ugm.audit import audit
 from ugm.builtup import builtup_mask
 from ugm.change import change, change_windows
 from ugm.collect import collect
 from ugm.composite import median_composite
-from ugm.config import BUILTUP_KEYS, ROOT, builtup_params, get_city, load_settings
+from ugm.config import BUILTUP_KEYS, ROOT, builtup_params, get_city, load_cities, load_settings
 from ugm.indices import compute_indices
 from ugm.io_cog import (
     builtup_raster,
@@ -177,6 +179,11 @@ def main() -> None:
     h.add_argument("--month", required=True, help="YYYY-MM")
     h.add_argument("--res", type=int, default=9, help="H3 resolution")
     h.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    cg = sub.add_parser("catalog", help="Write the STAC catalog to data/stac (needs `ugm collect` first)")
+    cg.add_argument("--city", nargs="*", help="cities to include; default all")
+    pb = sub.add_parser("publish", help="Write the STAC catalog and upload masks, stats and catalog to R2")
+    pb.add_argument("--city", nargs="*", help="cities to include; default all")
+    pb.add_argument("--dry-run", action="store_true", help="list what would be uploaded; no keys needed")
     ln = sub.add_parser("land", help="Add land-pixel counts to existing H3 tables (cached composites, no download)")
     ln.add_argument("--city", required=True)
     ln.add_argument("--res", type=int, default=9, help="H3 resolution")
@@ -327,6 +334,32 @@ def main() -> None:
         print(f"built-up share over all pixels {weighted:.1%}")
         print(f"densest cells:\n{df.nlargest(5, 'builtup_share')[['cell_id', 'builtup_share', 'n_valid']].to_string(index=False)}")
         print(f"wrote {path} and {path.with_suffix('.gpkg').name} in {time.time() - t0:.0f} s")
+    elif a.cmd in ("catalog", "publish"):
+        r2 = load_settings()["r2"]
+        cities = [get_city(c) for c in (a.city or load_cities())]
+        data = ROOT / "data"
+        cat = catalog.build(cities, data, r2["public_url"], r2["prefix"])
+        path = catalog.write(cat, data / "stac", r2["public_url"], r2["prefix"])
+        items = sum(1 for _ in cat.get_items(recursive=True))
+        print(f"STAC catalog: {len(cities)} collections, {items} items -> {path}")
+        if a.cmd == "publish":
+            months = {c.key: [i.id.removeprefix(f"{c.key}-") for i in cat.get_child(f"ugm-{c.key}").get_items()]
+                      for c in cities}
+            pairs = store.plan(cities, months, data, r2["prefix"])
+            if a.dry_run and not all(os.environ.get(v) for v in store.ENV):
+                s3, remote = None, {}
+                print("no R2 keys set: listing every file")
+            else:
+                s3 = store.client()
+                remote = store.remote_etags(s3, r2["bucket"], r2["prefix"])
+            counts, sent = {}, 0
+            for k, action, size in store.sync(pairs, s3, r2["bucket"], remote, a.dry_run):
+                counts[action] = counts.get(action, 0) + 1
+                sent += size
+                if action != "unchanged":
+                    print(f"{action:>12}  {size / 1e6:6.2f} MB  {k}", flush=True)
+            print(", ".join(f"{v} {k}" for k, v in counts.items()) + f"; {sent / 1e6:.1f} MB")
+            print(f"catalog: {r2['public_url']}/{r2['prefix']}/stac/catalog.json")
     elif a.cmd == "land":
         t0 = time.time()
         done = {}

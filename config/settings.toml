@@ -18,3 +18,9 @@ ndbi_min  = -0.20
 ndvi_max  = 0.35
 mndwi_max = 0.0
 vv_min_db = -8.0
+
+[r2]
+# Cloudflare R2 (S3-compatible). Keys come from R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
+bucket     = "eo-portfolio"
+prefix     = "ugm"
+public_url = "https://pub-8482edc687634c34b8d7dcae8683aef2.r2.dev"
