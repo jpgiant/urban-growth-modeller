@@ -130,6 +130,7 @@ def print_change(title: str, df, sm: dict, stem: Path) -> None:
         c = sm["confirmed"]
         print(f"radar-confirmed: net {c['net_km2']:+.1f} km2 (gains {c['gain_km2']:+.1f}, losses {c['loss_km2']:+.1f}); "
               f"cells gaining {c['gained']:,}, losing {c['lost']:,}")
+        print(f"built-up cells with VV up 2 dB or more (densified): {c['densified']:,}; down (thinned): {c['thinned']:,}")
     cols = ["cell_id", "lat", "lon", "builtup_share_a", "builtup_share_b", "builtup_delta"]
     top = df.nlargest(10, "builtup_delta")[cols]
     print("largest gains:\n" + top.to_string(index=False, float_format=lambda v: f"{v:.3f}"))

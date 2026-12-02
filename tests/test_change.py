@@ -70,3 +70,15 @@ def test_loss_needs_ndbi_fall():
     a["ndbi_mean"], b["ndbi_mean"] = [0.10, 0.04], [-0.10, 0.04]
     m = confirm(compare(a, b)).set_index("cell_id")
     assert m.loc["real", "confirmed"] and not m.loc["rough", "confirmed"]
+
+
+def test_densified_counts_built_cells_without_share_gain():
+    from ugm.change import confirm
+
+    a = table([("dense", 0, 0, 1000, 0.6, 0.2), ("new", 0, 0, 1000, 0.0, 0.3), ("open", 0, 0, 1000, 0.0, 0.3)])
+    b = table([("dense", 0, 0, 1000, 0.6, 0.2), ("new", 0, 0, 1000, 0.8, 0.1), ("open", 0, 0, 1000, 0.0, 0.3)])
+    a["vv_mean_db"], b["vv_mean_db"] = [-6.0, -14.0, -15.0], [-3.0, -5.0, -12.0]
+    m = confirm(compare(a, b)).set_index("cell_id")
+    assert m.loc["dense", "densified"]
+    assert not m.loc["new", "densified"] and not m.loc["open", "densified"]
+    assert summarize(m.reset_index())["confirmed"]["densified"] == 1

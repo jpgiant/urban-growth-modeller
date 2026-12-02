@@ -39,17 +39,24 @@ def compare(a: pd.DataFrame, b: pd.DataFrame, min_fill: float = 0.5) -> pd.DataF
     return m
 
 
-def confirm(df: pd.DataFrame, vv_db: float = 1.0, ndbi_loss: float = 0.05) -> pd.DataFrame:
+def confirm(
+    df: pd.DataFrame, vv_db: float = 1.0, ndbi_loss: float = 0.05, dense_db: float = 2.0, built_min: float = 0.3
+) -> pd.DataFrame:
     """Mark share changes backed by other evidence.
 
     Gains need a VV rise of at least vv_db. Losses need a VV fall of at least vv_db and,
     when NDBI is present, an NDBI fall of at least ndbi_loss. Cells without radar are not confirmed.
+    Densified: already built-up cells (share >= built_min in month a) whose VV rose by dense_db or
+    more without a confirmed share gain; thinned is the same with VV falling.
     """
     d, dv = df["builtup_delta"], df["vv_delta_db"]
     loss = (d < 0) & (dv <= -vv_db)
     if "ndbi_delta" in df:
         loss &= df["ndbi_delta"] <= -ndbi_loss
     df["confirmed"] = ((d > 0) & (dv >= vv_db)) | loss
+    built = df["builtup_share_a"] >= built_min
+    df["densified"] = built & (dv >= dense_db) & ~(df["confirmed"] & (d > 0))
+    df["thinned"] = built & (dv <= -dense_db) & ~(df["confirmed"] & (d < 0))
     df["builtup_km2_confirmed"] = df["builtup_km2_delta"].where(df["confirmed"], 0.0).astype("float32")
     return df
 
@@ -74,6 +81,8 @@ def summarize(df: pd.DataFrame, threshold: float = 0.2) -> dict:
             "loss_km2": float(k[k < 0].sum()),
             "gained": int((c & (d > threshold)).sum()),
             "lost": int((c & (d < -threshold)).sum()),
+            "densified": int(df["densified"].sum()),
+            "thinned": int(df["thinned"].sum()),
         }
     return out
 
