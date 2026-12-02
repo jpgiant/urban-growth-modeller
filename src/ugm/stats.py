@@ -15,7 +15,10 @@ from shapely.geometry import Polygon
 
 from ugm.builtup import NODATA
 from ugm.config import City
-from ugm.io_cog import read_backscatter, read_indices
+from ugm.indices import compute_indices
+from ugm.io_cog import load_composite, read_backscatter, read_indices
+
+WATER_MNDWI = 0.0  # same water gate as the built-up mask (mndwi_max)
 
 
 def pixel_cells(x: np.ndarray, y: np.ndarray, epsg: int, res: int, rows: int = 256) -> np.ndarray:
@@ -40,13 +43,16 @@ def aggregate(
 ) -> pd.DataFrame:
     """One row per cell from flat pixel arrays; no-data pixels are skipped.
 
-    Backscatter is averaged in linear power and converted back to dB.
+    n_land counts valid pixels with MNDWI under WATER_MNDWI; builtup_share_land is built-up
+    pixels over land pixels (NaN for all-water cells). Backscatter is averaged in linear power
+    and converted back to dB.
     """
     valid = mask != NODATA
     df = pd.DataFrame(
         {
             "cell": cells[valid],
             "built": (mask[valid] == 1).astype("float32"),
+            "land": (mndwi[valid] < WATER_MNDWI).astype("int32"),
             "ndvi": ndvi[valid],
             "ndbi": ndbi[valid],
             "mndwi": mndwi[valid],
@@ -57,7 +63,9 @@ def aggregate(
     out = pd.DataFrame(
         {
             "n_valid": g.size().astype("int32"),
+            "n_land": g["land"].sum().astype("int32"),
             "builtup_share": g["built"].mean(),
+            "builtup_share_land": g["built"].sum() / g["land"].sum().replace(0, np.nan),
             "ndvi_mean": g["ndvi"].mean(),
             "ndbi_mean": g["ndbi"].mean(),
             "mndwi_mean": g["mndwi"].mean(),
@@ -69,7 +77,7 @@ def aggregate(
     out.insert(0, "cell_id", ids)
     out["lat"] = [c[0] for c in centres]
     out["lon"] = [c[1] for c in centres]
-    float_cols = ["builtup_share", "ndvi_mean", "ndbi_mean", "mndwi_mean", "vv_mean_db"]
+    float_cols = ["builtup_share", "builtup_share_land", "ndvi_mean", "ndbi_mean", "mndwi_mean", "vv_mean_db"]
     out[float_cols] = out[float_cols].astype("float32")
     return out.drop(columns="cell")
 
@@ -126,3 +134,53 @@ def stats(city: City, month: str, out_root: Path, res: int = 9) -> tuple[pd.Data
         raise SystemExit("grid mismatch between mask, indices and radar")
     df = compute_stats(city, month, mask, idx, s1, res)
     return df, write_stats(df, src, res)
+
+
+def land_counts(cells: np.ndarray, mask: np.ndarray, mndwi: np.ndarray) -> pd.DataFrame:
+    """cell_id and n_land from flat pixel arrays; no-data pixels are skipped."""
+    valid = mask != NODATA
+    land = pd.Series((mndwi[valid] < WATER_MNDWI).astype("int32"), index=cells[valid])
+    n = land.groupby(level=0, sort=True).sum()
+    return pd.DataFrame({"cell_id": [h3i_to_str(c) for c in n.index], "n_land": n.values.astype("int32")})
+
+
+def add_land(df: pd.DataFrame, land: pd.DataFrame) -> pd.DataFrame:
+    """Existing H3 table with n_land and builtup_share_land added (replaced if present)."""
+    out = df.drop(columns=["n_land", "builtup_share_land"], errors="ignore").merge(land, on="cell_id", how="left")
+    out["n_land"] = out["n_land"].fillna(0).astype("int32")
+    built = out["builtup_share"] * out["n_valid"]
+    out["builtup_share_land"] = (built / out["n_land"].replace(0, np.nan)).astype("float32")
+    cols = list(df.columns.drop(["n_land", "builtup_share_land"], errors="ignore"))
+    i = cols.index("n_valid") + 1
+    cols[i:i] = ["n_land"]
+    j = cols.index("builtup_share") + 1
+    cols[j:j] = ["builtup_share_land"]
+    return out[cols]
+
+
+def land_month(city: City, month: str, out_root: Path, cache_root: Path, res: int = 9) -> str:
+    """Add land columns to one month's H3 table from the cached composite and the mask; no download."""
+    src = Path(out_root) / city.key / month
+    table = src / f"h3_r{res}.parquet"
+    cache = Path(cache_root) / city.key / month / "s2_composite.tif"
+    if not table.exists():
+        return "no H3 table"
+    if not cache.exists():
+        return "no cached composite"
+    mask = rioxarray.open_rasterio(src / "builtup.tif").isel(band=0, drop=True)
+    mndwi = compute_indices(load_composite(cache))["mndwi"]
+    if mndwi.shape != mask.shape:
+        return "grid mismatch"
+    cells = pixel_cells(mask.x.values, mask.y.values, city.epsg, res)
+    land = land_counts(cells.ravel(), mask.values.ravel(), mndwi.values.ravel())
+    df = add_land(pd.read_parquet(table), land)
+    write_stats(df, src, res, gpkg=table.with_suffix(".gpkg").exists())
+    return "ok"
+
+
+def land_city(city: City, out_root: Path, cache_root: Path, res: int = 9):
+    """Yield (month, status) for each month folder as it is processed."""
+    base = Path(out_root) / city.key
+    for d in sorted(base.iterdir()):
+        if d.is_dir():
+            yield d.name, land_month(city, d.name, out_root, cache_root, res)

@@ -4,7 +4,7 @@ from pyproj import Transformer
 import h3
 import h3.api.basic_int as h3i
 from ugm.builtup import NODATA
-from ugm.stats import aggregate, hex_polygons, pixel_cells
+from ugm.stats import add_land, aggregate, hex_polygons, land_counts, pixel_cells
 
 
 def test_aggregate_shares_and_nodata():
@@ -52,3 +52,36 @@ def test_hex_polygons():
     assert gdf.geometry.iloc[0].is_valid
     area_km2 = gdf.to_crs(32643).area.iloc[0] / 1e6
     assert 0.05 < area_km2 < 0.2
+
+
+def test_land_share_excludes_water():
+    c1 = h3i.latlng_to_cell(19.07, 72.87, 9)
+    cells = np.full(4, c1, dtype=np.uint64)
+    mask = np.array([1, 0, 0, 0], dtype=np.uint8)
+    ones = np.ones(4, dtype="float32")
+    mndwi = np.array([-0.3, -0.2, 0.4, 0.5], dtype="float32")
+    r = aggregate(cells, mask, ones, ones, mndwi, ones).iloc[0]
+    assert r["n_valid"] == 4 and r["n_land"] == 2
+    assert np.isclose(r["builtup_share"], 0.25) and np.isclose(r["builtup_share_land"], 0.5)
+
+
+def test_all_water_cell_has_no_land_share():
+    cells = np.full(2, h3i.latlng_to_cell(19.07, 72.87, 9), dtype=np.uint64)
+    ones = np.ones(2, dtype="float32")
+    r = aggregate(cells, np.array([0, 0], dtype=np.uint8), ones, ones, ones, ones).iloc[0]
+    assert r["n_land"] == 0 and np.isnan(r["builtup_share_land"])
+
+
+def test_add_land_matches_aggregate():
+    c1 = h3i.latlng_to_cell(19.07, 72.87, 9)
+    c2 = h3i.latlng_to_cell(19.20, 72.90, 9)
+    cells = np.array([c1, c1, c1, c2, c2], dtype=np.uint64)
+    mask = np.array([1, 0, 0, 1, NODATA], dtype=np.uint8)
+    ones = np.ones(5, dtype="float32")
+    mndwi = np.array([-0.3, -0.2, 0.4, -0.1, 0.9], dtype="float32")
+    full = aggregate(cells, mask, ones, ones, mndwi, ones)
+    old = full.drop(columns=["n_land", "builtup_share_land"])
+    new = add_land(old, land_counts(cells, mask, mndwi))
+    assert list(new.columns) == list(full.columns)
+    assert np.allclose(new["builtup_share_land"], full["builtup_share_land"])
+    assert (new["n_land"].values == full["n_land"].values).all()

@@ -78,3 +78,17 @@ def test_month_under_80_percent_is_not_usable():
     assert not t.loc["2024-07", "usable"]
     assert abs(t.loc["2024-07", "valid_pct"] - 100 * 700 / 950) < 1e-6
     assert "under 80% valid" in t.loc["2024-07", "flags"]
+
+
+def test_open_group_ignores_water_cells():
+    df = pd.DataFrame(
+        {
+            "n_valid": [950, 950, 950],
+            "n_land": [0, 950, 950],
+            "builtup_share": [0.0, 0.0, 1.0],
+            "ndvi_mean": [-0.2, 0.4, 0.1],
+            "vv_mean_db": [-22.0, -14.0, -4.0],
+        }
+    )
+    assert month_row("2024-01", df)["vv_open_db"] == -14.0
+    assert month_row("2024-01", df.drop(columns="n_land"))["vv_open_db"] == -18.0

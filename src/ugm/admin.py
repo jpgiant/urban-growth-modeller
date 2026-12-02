@@ -57,12 +57,17 @@ def assign_cells(cells: pd.DataFrame, units: gpd.GeoDataFrame) -> pd.Series:
 
 
 def unit_stats(h3: pd.DataFrame, units: gpd.GeoDataFrame) -> pd.DataFrame:
-    """One row per unit and month; means weighted by valid pixels, VV averaged in linear power."""
+    """One row per unit and month; means weighted by valid pixels, VV averaged in linear power.
+
+    With n_land present, builtup_share_land is built-up pixels over land pixels and land_km2 the land observed.
+    """
     df = h3.copy()
     df["admin_id"] = df["cell_id"].map(assign_cells(df, units))
     df = df.dropna(subset=["admin_id"])
     w = df["n_valid"].astype("float64")
     parts = {"_w": w, "_built": df["builtup_share"] * w}
+    if "n_land" in df:
+        parts["_land"] = df["n_land"].astype("float64")
     for c in INDEX_COLS:
         parts[f"_{c}"] = df[c] * w
     has_vv = df["vv_mean_db"].notna()
@@ -76,6 +81,11 @@ def unit_stats(h3: pd.DataFrame, units: gpd.GeoDataFrame) -> pd.DataFrame:
         **{k: (k, "sum") for k in parts},
     ).reset_index()
     out["builtup_share"] = out["_built"] / out["_w"]
+    floats = ["builtup_share"]
+    if "_land" in out:
+        out["builtup_share_land"] = out["_built"] / out["_land"].replace(0.0, np.nan)
+        out["land_km2"] = out["_land"] * 1e-4
+        floats += ["builtup_share_land", "land_km2"]
     for c in INDEX_COLS:
         out[c] = out[f"_{c}"] / out["_w"]
     out["vv_mean_db"] = 10.0 * np.log10(out["_vv"] / out["_vv_w"].replace(0.0, np.nan))
@@ -84,7 +94,7 @@ def unit_stats(h3: pd.DataFrame, units: gpd.GeoDataFrame) -> pd.DataFrame:
     out = out.drop(columns=list(parts)).merge(units[["admin_id", "admin_name", "unit_km2"]], on="admin_id")
     out["observed_km2"] = out["n_valid"] * 1e-4
     out["coverage"] = (out["observed_km2"] / out["unit_km2"]).clip(upper=1.0)
-    floats = ["builtup_share", *INDEX_COLS, "vv_mean_db", "unit_km2", "observed_km2", "coverage"]
+    floats += [*INDEX_COLS, "vv_mean_db", "unit_km2", "observed_km2", "coverage"]
     out[floats] = out[floats].astype("float32")
     first = ["month", "admin_id", "admin_name"]
     return out[first + [c for c in out.columns if c not in first]]

@@ -42,3 +42,12 @@ def test_other_variable():
     r = invariant_offsets(a, b, var="ndvi_mean").set_index("group")
     assert np.isclose(r.loc["open in both", "diff"], -0.1)
     assert np.isclose(r.loc["built-up in both", "diff"], 0.0)
+
+
+def test_open_group_needs_land_when_counted():
+    share = [0.0, 0.0]
+    a = table(share, [-22.0, -14.0]).assign(n_land=[0, 950])
+    b = table(share, [-18.0, -14.0]).assign(n_land=[0, 950])
+    r = invariant_offsets(a, b).set_index("group")
+    assert r.loc["open in both", "cells"] == 1
+    assert np.isclose(r.loc["open in both", "diff"], 0.0)

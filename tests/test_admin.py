@@ -39,6 +39,14 @@ def test_unit_stats_weighted_and_vv_in_linear_power():
     assert t.loc["w", "cells"] == 2 and t.loc["e", "admin_name"] == "East"
 
 
+def test_land_share_uses_land_pixels():
+    t = unit_stats(cells("2021-01", [0.2, 1.0, 0.5], [-10.0, 0.0, np.nan]).assign(n_land=[450, 100, 1000]), units())
+    t = t.set_index("admin_id")
+    assert np.isclose(t.loc["w", "builtup_share_land"], (0.2 * 900 + 1.0 * 100) / 550)
+    assert np.isclose(t.loc["w", "land_km2"], 0.055)
+    assert np.isclose(t.loc["e", "builtup_share_land"], 0.5)
+
+
 def test_clip_drops_units_outside_and_slivers():
     raw = gpd.GeoDataFrame(
         {"shapeID": ["in", "out", "edge"], "shapeName": ["In", "Out", "Edge"]},

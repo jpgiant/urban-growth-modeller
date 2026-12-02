@@ -34,7 +34,7 @@ from ugm.radar import radar_check
 from ugm.mask import apply_scl_mask
 from ugm.s1 import load_s1, mean_db, scene_table, search_s1, to_db
 from ugm.search import search_s2
-from ugm.stats import compute_stats, stats, write_stats
+from ugm.stats import compute_stats, land_city, stats, write_stats
 from ugm.tune import evaluate, tune
 from ugm.validate import validate
 
@@ -177,6 +177,10 @@ def main() -> None:
     h.add_argument("--month", required=True, help="YYYY-MM")
     h.add_argument("--res", type=int, default=9, help="H3 resolution")
     h.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    ln = sub.add_parser("land", help="Add land-pixel counts to existing H3 tables (cached composites, no download)")
+    ln.add_argument("--city", required=True)
+    ln.add_argument("--res", type=int, default=9, help="H3 resolution")
+    ln.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     c = sub.add_parser("change", help="Cell-by-cell built-up change between two months")
     c.add_argument("--city", required=True)
     c.add_argument("--from", dest="month_a", required=True, help="earlier month, YYYY-MM")
@@ -245,8 +249,10 @@ def main() -> None:
         city = get_city(a.city)
         df, units, path = admin(city, a.stats, ROOT / "data" / "admin", a.refresh)
         print(f"{len(units)} {city.admin_level} units in the box, {df['month'].nunique()} months, {len(df):,} rows")
-        last = df[df["month"] == df["month"].max()].sort_values("builtup_share", ascending=False)
-        cols = ["admin_name", "unit_km2", "coverage", "cells", "builtup_share", "ndvi_mean"]
+        share = "builtup_share_land" if "builtup_share_land" in df else "builtup_share"
+        last = df[df["month"] == df["month"].max()].sort_values(share, ascending=False)
+        cols = ["admin_name", "unit_km2", "coverage", "cells", "builtup_share", "builtup_share_land", "land_km2", "ndvi_mean"]
+        cols = [c for c in cols if c in df]
         print(f"latest month {df['month'].max()}:\n" + last[cols].to_string(index=False, float_format=lambda v: f"{v:.2f}"))
         print(f"wrote {path} and {path.stem}_units.geojson")
     elif a.cmd == "collect":
@@ -321,6 +327,14 @@ def main() -> None:
         print(f"built-up share over all pixels {weighted:.1%}")
         print(f"densest cells:\n{df.nlargest(5, 'builtup_share')[['cell_id', 'builtup_share', 'n_valid']].to_string(index=False)}")
         print(f"wrote {path} and {path.with_suffix('.gpkg').name} in {time.time() - t0:.0f} s")
+    elif a.cmd == "land":
+        t0 = time.time()
+        done = {}
+        for month, status in land_city(get_city(a.city), a.out, ROOT / "data" / "cache", a.res):
+            done[month] = status
+            print(f"{a.city} {month}: {status}", flush=True)
+        ok = sum(v == "ok" for v in done.values())
+        print(f"{ok} of {len(done)} months updated in {time.time() - t0:.0f} s")
     elif a.cmd == "change":
         df, sm, stem = change(
             get_city(a.city), a.month_a, a.month_b, a.out, a.res, a.threshold, a.confirm_vv if a.confirm_vv >= 0 else None, a.confirm_ndbi

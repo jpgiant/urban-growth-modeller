@@ -7,7 +7,15 @@ from pathlib import Path
 import pandas as pd
 
 COLUMNS = ["n_valid", "builtup_share", "ndvi_mean", "vv_mean_db"]
-OPEN, BUILT = 0.05, 0.9
+OPEN, BUILT, LAND = 0.05, 0.9, 0.9
+
+
+def open_land(df: pd.DataFrame, open_: float = OPEN, land: float = LAND) -> pd.Series:
+    """Cells with almost no built-up pixels; when n_land is present, also mostly land (no sea or lakes)."""
+    sel = df["builtup_share"] < open_
+    if "n_land" in df:
+        sel &= df["n_land"] >= land * df["n_valid"]
+    return sel
 
 
 def month_row(month: str, df: pd.DataFrame) -> dict:
@@ -21,7 +29,7 @@ def month_row(month: str, df: pd.DataFrame) -> dict:
         "builtup_share": float((df["builtup_share"] * w).sum() / total),
         "ndvi_mean": float((df["ndvi_mean"] * w).sum() / total),
         "no_radar": float(df["vv_mean_db"].isna().mean()),
-        "vv_open_db": float(df.loc[df["builtup_share"] < OPEN, "vv_mean_db"].median()),
+        "vv_open_db": float(df.loc[open_land(df), "vv_mean_db"].median()),
         "vv_built_db": float(df.loc[df["builtup_share"] > BUILT, "vv_mean_db"].median()),
     }
 
@@ -72,7 +80,8 @@ def audit(city_key: str, out_root: Path, res: int = 9, jump: float = 0.03) -> pd
     for d in sorted(p for p in base.iterdir() if p.is_dir()):
         f = d / f"h3_r{res}.parquet"
         if f.exists():
-            rows.append(month_row(d.name, pd.read_parquet(f, columns=COLUMNS)))
+            df = pd.read_parquet(f)
+            rows.append(month_row(d.name, df[[c for c in COLUMNS + ["n_land"] if c in df]]))
     if not rows:
         raise SystemExit(f"no H3 tables found under {base}")
     return flag_months(pd.DataFrame(rows), jump)
