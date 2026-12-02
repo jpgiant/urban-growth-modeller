@@ -59,7 +59,7 @@ def test_written_catalog_has_public_links(tmp_path):
     assert files == ["catalog.json", "ugm-x/collection.json", "ugm-x/x-2021-01/x-2021-01.json",
                      "ugm-x/x-2025-01/x-2025-01.json"]
     links = json.loads(path.read_text())["links"]
-    self_link = next(l for l in links if l["rel"] == "self")
+    self_link = next(x for x in links if x["rel"] == "self")
     assert self_link["href"] == f"{BASE}/ugm/stac/catalog.json"
     item = json.loads((root / "stac" / "ugm-x" / "x-2025-01" / "x-2025-01.json").read_text())
     assert item["properties"]["ugm:valid_pct"] == 70.0 and item["properties"]["start_datetime"] == "2025-01-01T00:00:00Z"

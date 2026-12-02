@@ -18,6 +18,7 @@ dependencies:
   - h3-py
   - prefect
   - boto3
+  - requests
   - pydantic>=2
   - rio-cogeo
   - scikit-learn

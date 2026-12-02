@@ -31,9 +31,9 @@ from ugm.io_cog import (
     write_cog,
 )
 from ugm.load import load_s2, to_reflectance
+from ugm.mask import apply_scl_mask
 from ugm.months import parse_window, plan_months
 from ugm.radar import radar_check
-from ugm.mask import apply_scl_mask
 from ugm.s1 import load_s1, mean_db, scene_table, search_s1, to_db
 from ugm.search import search_s2
 from ugm.stats import compute_stats, land_city, stats, write_stats
@@ -275,7 +275,7 @@ def main() -> None:
               f"recall {res['recall']:.1%}, F1 {res['f1']:.3f}")
         print(f"built-up share: reference {res['reference_builtup_share']:.1%}, "
               f"mask {res['predicted_builtup_share']:.1%}")
-        print(f"             reference built | reference other")
+        print("             reference built | reference other")
         print(f"mask built   {res['tp']:>15,} | {res['fp']:>15,}")
         print(f"mask other   {res['fn']:>15,} | {res['tn']:>15,}")
     elif a.cmd == "tune":
@@ -305,7 +305,9 @@ def main() -> None:
             c, d = r["current"], r["candidate"]
             print(f"{r['city']:10} {c['f1']:7.3f} {c['precision']:6.3f} {c['recall']:6.3f} | "
                   f"{d['f1']:7.3f} {d['precision']:6.3f} {d['recall']:6.3f} | {d['f1'] - c['f1']:+7.3f}")
-        mean = lambda k, w: sum(r[w][k] for r in rows) / len(rows)
+        def mean(k, w):
+            return sum(r[w][k] for r in rows) / len(rows)
+
         print(f"{'mean':10} {mean('f1', 'current'):7.3f} {'':6} {'':6} | {mean('f1', 'candidate'):7.3f}")
     elif a.cmd == "radar-check":
         t = radar_check(a.city, a.a, a.b, a.out, a.var)

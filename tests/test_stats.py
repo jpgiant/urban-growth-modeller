@@ -1,8 +1,8 @@
+import h3
+import h3.api.basic_int as h3i
 import numpy as np
 from pyproj import Transformer
 
-import h3
-import h3.api.basic_int as h3i
 from ugm.builtup import NODATA
 from ugm.stats import add_land, aggregate, hex_polygons, land_counts, pixel_cells
 
