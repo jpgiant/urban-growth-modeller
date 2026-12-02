@@ -27,16 +27,30 @@ def month_row(month: str, df: pd.DataFrame) -> dict:
 
 
 def flag_months(
-    table: pd.DataFrame, jump: float = 0.03, fill: float = 0.98, radar: float = 0.05, drift: float = 1.5
+    table: pd.DataFrame,
+    jump: float = 0.03,
+    fill: float = 0.98,
+    radar: float = 0.05,
+    drift: float = 1.5,
+    min_valid: float = 0.8,
 ) -> pd.DataFrame:
-    """Add a flags column: short coverage, missing radar, radar level of open or built-up cells off the series median, or a large step."""
+    """Add valid_pct, usable and a flags column.
+
+    valid_pct is the month's valid pixels as a share of the best month in the series; a month
+    under min_valid is not usable. Flags: unusable, short coverage, missing radar, radar level of
+    open or built-up cells off the series median, or a large step between consecutive months.
+    """
     t = table.sort_values("month").reset_index(drop=True)
+    t["valid_pct"] = 100.0 * t["pixels"] / t["pixels"].max()
+    t["usable"] = t["valid_pct"] >= 100.0 * min_valid
     gap = pd.PeriodIndex(t["month"], freq="M").astype("int64")
     step = t["builtup_share"].diff().abs().where(pd.Series(gap).diff() == 1)
     ref = {c: t[c].median() for c in ("vv_open_db", "vv_built_db")}
     flags = []
     for i, r in t.iterrows():
         f = []
+        if not r["usable"]:
+            f.append(f"under {min_valid:.0%} valid")
         if r["pixels"] < fill * t["pixels"].median():
             f.append("few pixels")
         if r["cells"] < fill * t["cells"].median():

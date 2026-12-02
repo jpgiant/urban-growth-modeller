@@ -22,7 +22,8 @@ class City(BaseModel):
     baseline: str
     start: str
     dry_months: list[int]
-    admin_level: str = "ADM2"
+    admin_level: str | None = None  # geoBoundaries level, e.g. "ADM2"; None = H3 only
+    admin_iso3: str | None = None  # geoBoundaries country code
     aoi_file: str | None = None
     builtup: dict[str, float] = {}
 
@@ -63,6 +64,12 @@ class City(BaseModel):
         if len(y) != 4 or not y.isdigit() or not m.isdigit() or not 1 <= int(m) <= 12:
             raise ValueError(f"expected 'YYYY-MM', got {v!r}")
         return v
+
+    @model_validator(mode="after")
+    def _admin_pair(self):
+        if (self.admin_level is None) != (self.admin_iso3 is None):
+            raise ValueError(f"{self.key}: admin_level and admin_iso3 go together")
+        return self
 
     @model_validator(mode="after")
     def _zone_matches_bbox(self):

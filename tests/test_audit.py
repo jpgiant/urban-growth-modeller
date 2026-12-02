@@ -69,3 +69,12 @@ def test_step_only_between_consecutive_months():
     rows = [month_row("2021-01", cells(0.30)), month_row("2024-11", cells(0.40)), month_row("2024-12", cells(0.41))]
     t = flag_months(pd.DataFrame(rows))
     assert not any("share jump" in f for f in t["flags"])
+
+
+def test_month_under_80_percent_is_not_usable():
+    rows = [month_row("2024-06", cells(0.3)), month_row("2024-07", cells(0.3, nv=700)), month_row("2024-08", cells(0.3))]
+    t = flag_months(pd.DataFrame(rows)).set_index("month")
+    assert t.loc["2024-06", "usable"] and t.loc["2024-08", "usable"]
+    assert not t.loc["2024-07", "usable"]
+    assert abs(t.loc["2024-07", "valid_pct"] - 100 * 700 / 950) < 1e-6
+    assert "under 80% valid" in t.loc["2024-07", "flags"]

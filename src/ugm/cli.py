@@ -11,9 +11,11 @@ import dask
 from dask.diagnostics import ProgressBar
 from rasterio.errors import NotGeoreferencedWarning
 
+from ugm.admin import admin
 from ugm.audit import audit
 from ugm.builtup import builtup_mask
 from ugm.change import change, change_windows
+from ugm.collect import collect
 from ugm.composite import median_composite
 from ugm.config import BUILTUP_KEYS, ROOT, builtup_params, get_city, load_settings
 from ugm.indices import compute_indices
@@ -196,6 +198,15 @@ def main() -> None:
     q.add_argument("--res", type=int, default=9, help="H3 resolution")
     q.add_argument("--jump", type=float, default=0.03, help="share step between months to flag")
     q.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    ad = sub.add_parser("admin", help="Monthly statistics per geoBoundaries admin unit (needs `ugm collect` first)")
+    ad.add_argument("--city", required=True)
+    ad.add_argument("--stats", type=Path, default=ROOT / "data" / "stats")
+    ad.add_argument("--refresh", action="store_true", help="download the boundaries again")
+    k = sub.add_parser("collect", help="Stack a city's monthly H3 tables into one file with month quality")
+    k.add_argument("--city", required=True)
+    k.add_argument("--res", type=int, default=9, help="H3 resolution")
+    k.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    k.add_argument("--stats", type=Path, default=ROOT / "data" / "stats", help="writes <stats>/h3/<city>.parquet")
     w = sub.add_parser("season-change", help="Change between two windows of months (per-cell medians)")
     w.add_argument("--city", required=True)
     w.add_argument("--a", required=True, help="earlier window, YYYY-MM:YYYY-MM")
@@ -223,11 +234,27 @@ def main() -> None:
             ndvi_mean=t["ndvi_mean"].round(3),
             vv_open_db=t["vv_open_db"].round(2),
             vv_built_db=t["vv_built_db"].round(2),
+            valid_pct=t["valid_pct"].round(1),
             no_radar=(t["no_radar"] * 100).round(1),
         ).rename(columns={"builtup_share": "builtup_%", "no_radar": "no_radar_%"})
         print(show.to_string(index=False))
         bad = t[t["flags"] != ""]
-        print(f"{len(t)} months, {len(bad)} flagged; saved docs/audit_{a.city}.csv")
+        print(f"{len(t)} months, {len(bad)} flagged, {int((~t['usable']).sum())} not usable; "
+              f"saved docs/audit_{a.city}.csv")
+    elif a.cmd == "admin":
+        city = get_city(a.city)
+        df, units, path = admin(city, a.stats, ROOT / "data" / "admin", a.refresh)
+        print(f"{len(units)} {city.admin_level} units in the box, {df['month'].nunique()} months, {len(df):,} rows")
+        last = df[df["month"] == df["month"].max()].sort_values("builtup_share", ascending=False)
+        cols = ["admin_name", "unit_km2", "coverage", "cells", "builtup_share", "ndvi_mean"]
+        print(f"latest month {df['month'].max()}:\n" + last[cols].to_string(index=False, float_format=lambda v: f"{v:.2f}"))
+        print(f"wrote {path} and {path.stem}_units.geojson")
+    elif a.cmd == "collect":
+        df, path = collect(a.city, a.out, a.stats, a.res)
+        months = df["month"].nunique()
+        bad = sorted(df.loc[~df["month_usable"], "month"].unique())
+        print(f"{len(df):,} rows, {months} months, {df['cell_id'].nunique():,} cells; not usable: {bad or 'none'}")
+        print(f"wrote {path} ({path.stat().st_size / 1e6:.1f} MB)")
     elif a.cmd == "validate":
         res = validate(get_city(a.city), a.month, a.out, ROOT / "docs")
         print(f"{res['reference']}, {res['pixels']:,} pixels")

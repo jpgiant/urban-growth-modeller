@@ -10,7 +10,8 @@ resolution  = 10
 baseline    = "2021-01"                       # WorldCover 2021 validation month
 start       = "2024-01"
 dry_months  = [11, 12, 1, 2, 3, 4, 5]
-admin_level = "ADM3"
+admin_level = "ADM3"                         # geoBoundaries sub-districts
+admin_iso3  = "IND"
 
 [cities.dubai]
 name        = "Dubai"
@@ -21,7 +22,7 @@ resolution  = 10
 baseline    = "2021-01"                       # WorldCover 2021 validation month
 start       = "2024-01"
 dry_months  = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-admin_level = "ADM2"
+# no admin_level: geoBoundaries stops at ADM1 (emirates) for the UAE
 
 [cities.dubai.builtup]                        # override of settings.toml, tuned on 2021-01 vs WorldCover
 ndvi_max    = 0.50
@@ -36,7 +37,8 @@ resolution  = 10
 baseline    = "2021-01"                       # WorldCover 2021 validation month
 start       = "2024-01"
 dry_months  = [1, 2, 6, 7, 8, 9]
-admin_level = "ADM2"
+admin_level = "ADM2"                         # geoBoundaries sub-counties
+admin_iso3  = "KEN"
 
 [cities.nairobi.builtup]                      # override of settings.toml, tuned on 2021-01 vs WorldCover
 ndvi_max    = 0.45
