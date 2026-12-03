@@ -141,6 +141,21 @@ def print_change(title: str, df, sm: dict, stem: Path) -> None:
     print(f"wrote {stem.name}.parquet and {stem.name}.gpkg in {stem.parent}")
 
 
+def print_model(sm: dict) -> None:
+    t = sm["test"]
+    print(f"{sm['city']} {sm['from']} -> {sm['to']}: {sm['candidates']:,} open pixels, "
+          f"{sm['grew']:,} grew ({sm['growth_rate']:.2%})")
+    print(f"held-out blocks: {t['test_blocks']}, {t['test_pixels']:,} pixels; "
+          f"AUC {t['auc_full']:.3f} (distance only {t['auc_distance_only']:.3f})")
+    print("odds ratio per 1 sd:")
+    for o in sm["odds_ratios"]:
+        print(f"  {o['driver']:<17} x{o['odds_ratio_per_sd']:.2f}  (1 sd = {o['sd']:.3g})")
+    print("calibration (predicted -> observed): "
+          + ", ".join(f"{c['pred']:.1%}->{c['obs']:.1%}" for c in t["calibration"]))
+    print(f"expected new built-up on open land: {sm['expected_new_km2']:.1f} km2 over a similar period")
+    print("wrote " + ", ".join(Path(x).name for x in sm["paths"]) + f" in {Path(sm['paths'][0]).parent}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="ugm")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -228,6 +243,17 @@ def main() -> None:
     w.add_argument("--confirm-vv", type=float, default=1.0, help="VV change in dB that confirms a gain or loss; negative disables")
     w.add_argument("--confirm-ndbi", type=float, default=0.05, help="NDBI fall also required to confirm a loss")
     w.add_argument("--out", type=Path, default=ROOT / "data" / "out")
+    md = sub.add_parser("model", help="Growth probability by logistic regression (open land in --from, built-up by --to)")
+    md.add_argument("--city", required=True)
+    md.add_argument("--from", dest="month_a", help="earlier month, YYYY-MM (default: [model] in settings.toml)")
+    md.add_argument("--to", dest="month_b", help="later month, YYYY-MM (default: [model] in settings.toml)")
+    md.add_argument("--samples", type=int, default=20000, help="training pixels per class")
+    md.add_argument("--block-km", type=float, default=2.0, help="side of the square blocks used for the spatial test")
+    md.add_argument("--test", type=float, default=0.3, help="share of blocks held out for testing")
+    md.add_argument("--no-roads", action="store_true", help="leave out the OSM road driver")
+    md.add_argument("--raw-label", action="store_true", help="count growth without radar-confirmed cells")
+    md.add_argument("--seed", type=int, default=0)
+    md.add_argument("--out", type=Path, default=ROOT / "data" / "out")
     a = p.parse_args()
     if a.cmd == "run":
         run(a.city, a.month, a.out, a.refresh, a.lite, a.with_stats)
@@ -341,14 +367,16 @@ def main() -> None:
         cities = [get_city(c) for c in (a.city or load_cities())]
         data = ROOT / "data"
         window = tuple(load_settings().get("publish", {}).get("change", [])) or None
-        cat = catalog.build(cities, data, r2["public_url"], r2["prefix"], window)
+        mcfg = load_settings().get("model", {})
+        mwin = (mcfg["from"], mcfg["to"]) if mcfg.get("publish") else None
+        cat = catalog.build(cities, data, r2["public_url"], r2["prefix"], window, mwin)
         path = catalog.write(cat, data / "stac", r2["public_url"], r2["prefix"])
         items = sum(1 for _ in cat.get_items(recursive=True))
         print(f"STAC catalog: {len(cities)} collections, {items} items -> {path}")
         if a.cmd == "publish":
             months = {c.key: [i.id.removeprefix(f"{c.key}-") for i in cat.get_child(f"ugm-{c.key}").get_items()]
                       for c in cities}
-            pairs = store.plan(cities, months, data, r2["prefix"], window)
+            pairs = store.plan(cities, months, data, r2["prefix"], window, mwin)
             if a.dry_run and not all(os.environ.get(v) for v in store.ENV):
                 s3, remote = None, {}
                 print("no R2 keys set: listing every file")
@@ -386,6 +414,16 @@ def main() -> None:
         print(f"window A: {len(sm['months_a'])} months {sm['months_a'][0]} to {sm['months_a'][-1]}; "
               f"window B: {len(sm['months_b'])} months {sm['months_b'][0]} to {sm['months_b'][-1]}")
         print_change(f"{a.city} season median", df, sm, stem)
+    elif a.cmd == "model":
+        from ugm.model import run as growth_model
+
+        cfg = load_settings().get("model", {})
+        sm = growth_model(
+            get_city(a.city), a.month_a or cfg.get("from", "2021-01"), a.month_b or cfg.get("to", "2025-01"),
+            a.out, ROOT / "data" / "cache", ROOT / "data" / "drivers", a.samples, a.block_km, a.test,
+            cfg.get("radius_m", 500.0), not a.no_roads, not a.raw_label, a.seed, log=lambda s: print(s, flush=True),
+        )
+        print_model(sm)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ def key(prefix: str, *parts: str) -> str:
 
 
 def city_collection(city: City, summary: pd.DataFrame, base: str, prefix: str, tables: dict[str, str],
-                    admin_meta: dict | None = None) -> pystac.Collection:
+                    admin_meta: dict | None = None, auc: float | None = None) -> pystac.Collection:
     geom = mapping(box(*city.bbox))
     spans = [month_span(m) for m in summary["month"]]
     col = pystac.Collection(
@@ -63,6 +63,9 @@ def city_collection(city: City, summary: pd.DataFrame, base: str, prefix: str, t
         "admin": ("Admin-unit statistics, all months", "application/vnd.apache.parquet"),
         "admin_units": ("Admin units clipped to the city box", "application/geo+json"),
         "change": ("Cell change between two months, with radar confirmation", "application/vnd.apache.parquet"),
+        "growth": ("Growth probability per H3 cell", "application/vnd.apache.parquet"),
+        "growth_model": ("Growth model coefficients and test scores", "application/json"),
+        "growth_prob": ("Growth probability, 0-100 per open pixel", pystac.MediaType.COG),
     }
     for name, path in tables.items():
         title, media = titles[name]
@@ -73,8 +76,15 @@ def city_collection(city: City, summary: pd.DataFrame, base: str, prefix: str, t
         if name == "change":
             a, b = Path(path).stem.split("_")[-2:]
             desc = f"From {a} to {b}; H3 resolution 9."
-        col.add_asset(name, pystac.Asset(f"{base}/{key(prefix, 'stats', path)}", title=title,
-                                         description=desc, media_type=media, roles=["data"]))
+        if name.startswith("growth"):
+            stem = Path(path).parent.name if name == "growth_prob" else Path(path).stem
+            a, b = stem.split("_")[-2:]
+            desc = (f"Chance that land open in {b} is built up within a similar period, "
+                    f"from a logistic regression on {a} to {b} growth.")
+        href = key(prefix, path) if name == "growth_prob" else key(prefix, "stats", path)
+        extra = {"ugm:auc": auc} if name == "growth" and auc is not None else None
+        col.add_asset(name, pystac.Asset(f"{base}/{href}", title=title, description=desc,
+                                         media_type=media, roles=["data"], extra_fields=extra))
     for r, (start, end) in zip(summary.itertuples(index=False), spans):
         props = {"start_datetime": start.isoformat().replace("+00:00", "Z"),
                  "end_datetime": end.isoformat().replace("+00:00", "Z"),
@@ -95,7 +105,8 @@ def city_collection(city: City, summary: pd.DataFrame, base: str, prefix: str, t
 
 
 def build(
-    cities: list[City], data_root: Path, base: str, prefix: str, change: tuple[str, str] | None = None
+    cities: list[City], data_root: Path, base: str, prefix: str, change: tuple[str, str] | None = None,
+    model: tuple[str, str] | None = None,
 ) -> pystac.Catalog:
     """Catalog from the stacked stats files; months without a local mask are left out."""
     cat = pystac.Catalog(id="ugm", title="Urban Growth Modeller",
@@ -114,11 +125,21 @@ def build(
                 tables[name] = rel
         if change and (Path(data_root) / "out" / city.key / f"change_{change[0]}_{change[1]}_r9.parquet").exists():
             tables["change"] = f"change/{city.key}_{change[0]}_{change[1]}.parquet"
+        auc = None
+        if model:
+            a, b = model
+            src = Path(data_root) / "out" / city.key / f"model_{a}_{b}"
+            if (src / "growth_prob_h3_r9.parquet").exists():
+                tables["growth"] = f"model/{city.key}_{a}_{b}.parquet"
+                tables["growth_model"] = f"model/{city.key}_{a}_{b}.json"
+                tables["growth_prob"] = f"{city.key}/model_{a}_{b}/growth_prob.tif"
+                if (src / "model.json").exists():
+                    auc = json.loads((src / "model.json").read_text(encoding="utf-8")).get("test", {}).get("auc_full")
         meta = None
         if city.admin_level:
             m = Path(data_root) / "admin" / f"{city.admin_iso3}_{city.admin_level}.json"
             meta = json.loads(m.read_text(encoding="utf-8")) if m.exists() else None
-        cat.add_child(city_collection(city, summary, base, prefix, tables, meta))
+        cat.add_child(city_collection(city, summary, base, prefix, tables, meta, auc))
     return cat
 
 

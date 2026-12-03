@@ -71,3 +71,17 @@ def test_change_asset_when_table_exists(tmp_path):
     col = build([CITY], root, BASE, "ugm", ("2021-01", "2025-01")).get_child("ugm-x")
     assert col.assets["change"].href == f"{BASE}/ugm/stats/change/x_2021-01_2025-01.parquet"
     assert col.assets["change"].description.startswith("From 2021-01 to 2025-01")
+
+
+def test_growth_assets_when_model_exists(tmp_path):
+    root = data_root(tmp_path)
+    d = root / "out" / "x" / "model_2021-01_2025-01"
+    d.mkdir()
+    (d / "growth_prob_h3_r9.parquet").write_bytes(b"g")
+    (d / "model.json").write_text('{"test": {"auc_full": 0.81}}')
+    col = build([CITY], root, BASE, "ugm", None, ("2021-01", "2025-01")).get_child("ugm-x")
+    assert col.assets["growth"].href == f"{BASE}/ugm/stats/model/x_2021-01_2025-01.parquet"
+    assert col.assets["growth_prob"].href == f"{BASE}/ugm/x/model_2021-01_2025-01/growth_prob.tif"
+    assert "2025-01" in col.assets["growth_model"].description
+    assert col.assets["growth"].extra_fields["ugm:auc"] == 0.81
+    assert "growth" not in build([CITY], root, BASE, "ugm").get_child("ugm-x").assets

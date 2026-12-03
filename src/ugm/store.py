@@ -21,12 +21,22 @@ def change_name(city_key: str, window: tuple[str, str] | None) -> str | None:
     return f"change/{city_key}_{window[0]}_{window[1]}.parquet" if window else None
 
 
+def model_files(city_key: str, window: tuple[str, str]) -> list[tuple[str, str]]:
+    """(path under data/out, object key under the prefix) for one city's growth model."""
+    a, b = window
+    src = f"{city_key}/model_{a}_{b}"
+    return [(f"{src}/growth_prob.tif", f"{city_key}/model_{a}_{b}/growth_prob.tif"),
+            (f"{src}/growth_prob_h3_r9.parquet", f"stats/model/{city_key}_{a}_{b}.parquet"),
+            (f"{src}/model.json", f"stats/model/{city_key}_{a}_{b}.json")]
+
+
 def plan(
     cities: list[City],
     months: dict[str, list[str]],
     data_root: Path,
     prefix: str,
     change: tuple[str, str] | None = None,
+    model: tuple[str, str] | None = None,
 ) -> list[tuple[Path, str]]:
     """(local file, object key) pairs: masks and stats first, STAC files last."""
     root = Path(data_root)
@@ -39,6 +49,8 @@ def plan(
         if change:
             src = root / "out" / city.key / f"change_{change[0]}_{change[1]}_r9.parquet"
             pairs.append((src, f"{prefix}/stats/{change_name(city.key, change)}"))
+        if model:
+            pairs += [(root / "out" / s, f"{prefix}/{k}") for s, k in model_files(city.key, model)]
     stac = root / "stac"
     if stac.exists():
         pairs += [(f, f"{prefix}/stac/{f.relative_to(stac).as_posix()}") for f in sorted(stac.rglob("*.json"))]

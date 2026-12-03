@@ -51,3 +51,15 @@ def test_change_table_published_when_window_set(tmp_path):
     keys = [k for _, k in plan([CITY], {"x": []}, root, "ugm", ("2021-01", "2025-01"))]
     assert "ugm/stats/change/x_2021-01_2025-01.parquet" in keys
     assert keys.index("ugm/stats/change/x_2021-01_2025-01.parquet") < keys.index("ugm/stac/catalog.json")
+
+
+def test_model_files_published_when_window_set(tmp_path):
+    root = files(tmp_path)
+    d = root / "out/x/model_2021-01_2025-01"
+    d.mkdir(parents=True)
+    for n in ("growth_prob.tif", "growth_prob_h3_r9.parquet", "model.json"):
+        (d / n).write_bytes(b"m")
+    keys = [k for _, k in plan([CITY], {"x": []}, root, "ugm", None, ("2021-01", "2025-01"))]
+    assert "ugm/x/model_2021-01_2025-01/growth_prob.tif" in keys
+    assert "ugm/stats/model/x_2021-01_2025-01.parquet" in keys and "ugm/stats/model/x_2021-01_2025-01.json" in keys
+    assert keys[-1] == "ugm/stac/ugm-x/collection.json"

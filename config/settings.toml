@@ -27,3 +27,9 @@ public_url = "https://pub-8482edc687634c34b8d7dcae8683aef2.r2.dev"
 
 [publish]
 change = ["2021-01", "2025-01"]   # change table published per city (from, to)
+
+[model]
+from     = "2021-01"   # open land in this month ...
+to       = "2025-01"   # ... built-up by this month
+radius_m = 500         # window for the nearby built-up share driver
+publish  = true        # include model outputs in `ugm publish` where they exist

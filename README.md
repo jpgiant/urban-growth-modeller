@@ -9,18 +9,48 @@ on Cloudflare R2, and shown in a static dashboard. Demo cities: Mumbai, Dubai, N
 - Dashboard: https://urbangrowth.pages.dev
 - STAC catalog: https://pub-8482edc687634c34b8d7dcae8683aef2.r2.dev/ugm/stac/catalog.json
 
-## Pipeline
+![Dashboard: where new building is most likely next in Mumbai](docs/img/dashboard-mumbai-next.png)
 
+## System design
+
+```mermaid
+flowchart LR
+  subgraph SRC["Open data"]
+    direction TB
+    PC["Planetary Computer STAC<br/>Sentinel-2, Sentinel-1,<br/>Copernicus DEM"]
+    OTH["OpenStreetMap roads<br/>geoBoundaries units<br/>ESA WorldCover 2021"]
+  end
+
+  subgraph LAP["Processing: ugm CLI + Prefect"]
+    direction TB
+    COMP["Monthly composite<br/>odc-stac, xarray, dask"] --> IDX["Indices<br/>NDVI, NDBI, MNDWI, VV/VH"]
+    IDX --> MASK["Built-up mask, 10 m<br/>validated, audited"]
+    MASK --> STATS["Statistics<br/>H3 r9, admin units"]
+    STATS --> CHG["Change<br/>radar-confirmed"]
+    CHG --> MOD["Growth model<br/>logistic regression"]
+  end
+
+  subgraph R2["Cloudflare R2"]
+    direction TB
+    COG["COGs<br/>masks, growth probability"]
+    PQ["GeoParquet<br/>H3, admin, change, model"]
+    STAC["STAC catalog"]
+  end
+
+  subgraph WEB["Cloudflare Pages"]
+    DASH["Dashboard<br/>MapLibre, DuckDB-WASM, h3-js"]
+  end
+
+  GH["GitHub Actions<br/>ruff, pytest"]
+
+  SRC --> LAP
+  LAP -- "ugm publish" --> R2
+  R2 -- "read over HTTPS" --> WEB
+  GH -. "checks every push" .-> LAP
 ```
-Planetary Computer STAC (S2 L2A, S1 RTC, Copernicus DEM) + OpenStreetMap roads
-  -> monthly cloud-free composite (odc-stac, xarray, dask), 10 m UTM grid
-  -> NDVI, NDBI, MNDWI, S1 VV/VH dB
-  -> built-up mask (thresholds, validated against ESA WorldCover 2021)
-  -> H3 r9 and admin-unit statistics (GeoParquet)
-  -> change between two months, confirmed by radar
-  -> growth-probability model (logistic regression)
-  -> R2: COGs, GeoParquet, STAC catalog -> dashboard (MapLibre, DuckDB-WASM, h3-js)
-```
+
+Processing runs once a month (`ugm publish` uploads only changed files); the dashboard
+is static and reads everything directly from R2, so hosting costs nothing.
 
 Cities are defined in `config/cities.toml` (bbox, UTM zone, dry months, admin level, optional
 threshold overrides). Adding a city needs no code change.
@@ -110,7 +140,7 @@ GeoPandas or DuckDB.
 
 ## Monthly update
 
-Runs on a local machine (Sentinel-2 composites are 80-100 MB per city-month). Per city:
+Sentinel-2 composites are 80-100 MB per city-month and stay in the local cache. Per city:
 
     ugm backfill --city mumbai --from 2026-01 --to 2026-01
     ugm audit    --city mumbai
