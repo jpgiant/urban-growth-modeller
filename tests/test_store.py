@@ -43,3 +43,11 @@ def test_dry_run_uploads_nothing(tmp_path):
     s3 = FakeS3()
     actions = [a for _, a, _ in sync(pairs, s3, "b", {}, dry_run=True)]
     assert set(actions) == {"would upload"} and s3.puts == []
+
+
+def test_change_table_published_when_window_set(tmp_path):
+    root = files(tmp_path)
+    (root / "out/x/change_2021-01_2025-01_r9.parquet").write_bytes(b"c")
+    keys = [k for _, k in plan([CITY], {"x": []}, root, "ugm", ("2021-01", "2025-01"))]
+    assert "ugm/stats/change/x_2021-01_2025-01.parquet" in keys
+    assert keys.index("ugm/stats/change/x_2021-01_2025-01.parquet") < keys.index("ugm/stac/catalog.json")

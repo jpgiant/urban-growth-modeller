@@ -63,3 +63,11 @@ def test_written_catalog_has_public_links(tmp_path):
     assert self_link["href"] == f"{BASE}/ugm/stac/catalog.json"
     item = json.loads((root / "stac" / "ugm-x" / "x-2025-01" / "x-2025-01.json").read_text())
     assert item["properties"]["ugm:valid_pct"] == 70.0 and item["properties"]["start_datetime"] == "2025-01-01T00:00:00Z"
+
+
+def test_change_asset_when_table_exists(tmp_path):
+    root = data_root(tmp_path)
+    (root / "out" / "x" / "change_2021-01_2025-01_r9.parquet").write_bytes(b"c")
+    col = build([CITY], root, BASE, "ugm", ("2021-01", "2025-01")).get_child("ugm-x")
+    assert col.assets["change"].href == f"{BASE}/ugm/stats/change/x_2021-01_2025-01.parquet"
+    assert col.assets["change"].description.startswith("From 2021-01 to 2025-01")

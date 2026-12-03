@@ -62,6 +62,7 @@ def city_collection(city: City, summary: pd.DataFrame, base: str, prefix: str, t
         "h3": ("H3 resolution 9 statistics, all months", "application/vnd.apache.parquet"),
         "admin": ("Admin-unit statistics, all months", "application/vnd.apache.parquet"),
         "admin_units": ("Admin units clipped to the city box", "application/geo+json"),
+        "change": ("Cell change between two months, with radar confirmation", "application/vnd.apache.parquet"),
     }
     for name, path in tables.items():
         title, media = titles[name]
@@ -69,6 +70,9 @@ def city_collection(city: City, summary: pd.DataFrame, base: str, prefix: str, t
         if name.startswith("admin") and admin_meta:
             desc = (f"Boundaries: geoBoundaries {admin_meta.get('boundaryType', '')} "
                     f"({admin_meta.get('boundarySource', '')}), license {admin_meta.get('boundaryLicense', 'see source')}.")
+        if name == "change":
+            a, b = Path(path).stem.split("_")[-2:]
+            desc = f"From {a} to {b}; H3 resolution 9."
         col.add_asset(name, pystac.Asset(f"{base}/{key(prefix, 'stats', path)}", title=title,
                                          description=desc, media_type=media, roles=["data"]))
     for r, (start, end) in zip(summary.itertuples(index=False), spans):
@@ -90,7 +94,9 @@ def city_collection(city: City, summary: pd.DataFrame, base: str, prefix: str, t
     return col
 
 
-def build(cities: list[City], data_root: Path, base: str, prefix: str) -> pystac.Catalog:
+def build(
+    cities: list[City], data_root: Path, base: str, prefix: str, change: tuple[str, str] | None = None
+) -> pystac.Catalog:
     """Catalog from the stacked stats files; months without a local mask are left out."""
     cat = pystac.Catalog(id="ugm", title="Urban Growth Modeller",
                          description=f"Monthly built-up maps and statistics for {', '.join(c.name for c in cities)}.")
@@ -106,6 +112,8 @@ def build(cities: list[City], data_root: Path, base: str, prefix: str) -> pystac
         for name, rel in (("admin", f"admin/{city.key}.parquet"), ("admin_units", f"admin/{city.key}_units.geojson")):
             if (stats / rel).exists():
                 tables[name] = rel
+        if change and (Path(data_root) / "out" / city.key / f"change_{change[0]}_{change[1]}_r9.parquet").exists():
+            tables["change"] = f"change/{city.key}_{change[0]}_{change[1]}.parquet"
         meta = None
         if city.admin_level:
             m = Path(data_root) / "admin" / f"{city.admin_iso3}_{city.admin_level}.json"

@@ -17,7 +17,17 @@ MEDIA = {
 }
 
 
-def plan(cities: list[City], months: dict[str, list[str]], data_root: Path, prefix: str) -> list[tuple[Path, str]]:
+def change_name(city_key: str, window: tuple[str, str] | None) -> str | None:
+    return f"change/{city_key}_{window[0]}_{window[1]}.parquet" if window else None
+
+
+def plan(
+    cities: list[City],
+    months: dict[str, list[str]],
+    data_root: Path,
+    prefix: str,
+    change: tuple[str, str] | None = None,
+) -> list[tuple[Path, str]]:
     """(local file, object key) pairs: masks and stats first, STAC files last."""
     root = Path(data_root)
     pairs = []
@@ -26,6 +36,9 @@ def plan(cities: list[City], months: dict[str, list[str]], data_root: Path, pref
             pairs.append((root / "out" / city.key / m / "builtup.tif", f"{prefix}/{city.key}/{m}/builtup.tif"))
         for rel in (f"h3/{city.key}.parquet", f"admin/{city.key}.parquet", f"admin/{city.key}_units.geojson"):
             pairs.append((root / "stats" / rel, f"{prefix}/stats/{rel}"))
+        if change:
+            src = root / "out" / city.key / f"change_{change[0]}_{change[1]}_r9.parquet"
+            pairs.append((src, f"{prefix}/stats/{change_name(city.key, change)}"))
     stac = root / "stac"
     if stac.exists():
         pairs += [(f, f"{prefix}/stac/{f.relative_to(stac).as_posix()}") for f in sorted(stac.rglob("*.json"))]

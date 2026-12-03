@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Urban growth, 2021 to 2025</title>
+<meta name="description" content="Monthly built-up land in Mumbai, Dubai and Nairobi from Sentinel-1 and Sentinel-2 satellite images.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<link href="style.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/h3-js@4.1.0/dist/h3-js.umd.js"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <h1>Urban growth, 2021 to 2025</h1>
+    <p>Monthly built-up land from Sentinel-1 and Sentinel-2 satellite images</p>
+  </div>
+  <nav id="cities" class="seg" aria-label="City"></nav>
+  <a class="datalink" href="#data">Data and downloads</a>
+</header>
+
+<main class="layout">
+  <aside class="panel">
+    <div id="views" class="seg seg3" role="group" aria-label="View">
+      <button type="button" data-view="month" aria-pressed="true">By month</button>
+      <button type="button" data-view="change" aria-pressed="false">Change</button>
+      <button type="button" data-view="districts" aria-pressed="false">Districts</button>
+    </div>
+
+    <div id="status" class="status" role="status">Loading…</div>
+
+    <section id="pane-month" class="pane">
+      <label class="field">
+        <span>Month</span>
+        <select id="month-select"></select>
+      </label>
+      <div class="cards">
+        <div class="card">
+          <div class="card-label">Built-up share of land</div>
+          <div id="m-share" class="card-value">–</div>
+          <div id="m-share-note" class="card-note"></div>
+        </div>
+        <div class="card">
+          <div class="card-label" id="m-growth-label">Confirmed growth</div>
+          <div id="m-growth" class="card-value gain">–</div>
+          <div class="card-note">Confirmed by radar</div>
+        </div>
+      </div>
+      <figure class="chart">
+        <figcaption>Built-up share of land, each month</figcaption>
+        <svg id="chart" role="img" aria-label="Line chart of the built-up share of land by month"></svg>
+        <p class="note">Cloudy or rainy months can read lower or higher. January to January comparisons are the most reliable.</p>
+      </figure>
+      <div class="legend">
+        <div class="legend-title">Built-up share of land in each hexagon</div>
+        <div class="ramp" id="ramp"></div>
+        <div class="ramp-labels"><span>0%</span><span>50%</span><span>100%</span></div>
+      </div>
+    </section>
+
+    <section id="pane-change" class="pane" hidden>
+      <div class="big">
+        <div id="c-label" class="card-label">Confirmed growth</div>
+        <div id="c-net" class="big-value gain">–</div>
+        <p id="c-text" class="body"></p>
+        <p id="c-dense" class="body" hidden></p>
+      </div>
+      <ul class="keys">
+        <li><span class="sw sw-gain"></span>New built-up land (radar-confirmed)</li>
+        <li><span class="sw sw-loss"></span>Built-up land lost (radar-confirmed)</li>
+        <li id="key-dense" hidden><span class="sw sw-dense"></span>Already built-up, now denser (radar)</li>
+        <li><span class="sw sw-none"></span>No confirmed change</li>
+      </ul>
+      <p class="note">Change is counted only where radar also shows it, so a greener or drier season on its own does not count as growth or loss.</p>
+    </section>
+
+    <section id="pane-districts" class="pane" hidden>
+      <label class="field">
+        <span>Month</span>
+        <select id="d-month-select"></select>
+      </label>
+      <div>
+        <div id="d-title" class="subhead">Districts</div>
+        <p id="d-text" class="note">Built-up share of land in the chosen month, and growth confirmed by radar.</p>
+      </div>
+      <div class="tablewrap">
+        <table id="d-table">
+          <thead><tr><th scope="col" aria-sort="none"><button type="button" class="sort" data-key="name">Name<span class="arrow" aria-hidden="true"></span></button></th><th scope="col" class="num" aria-sort="descending"><button type="button" class="sort" data-key="v">Built-up<span class="arrow" aria-hidden="true"></span></button></th><th scope="col" class="num" aria-sort="none"><button type="button" class="sort" data-key="g">Growth<span class="arrow" aria-hidden="true"></span></button></th><th scope="col" class="num" aria-sort="none" title="Already built-up hexagons that got denser" hidden><button type="button" class="sort" data-key="dense">Denser<span class="arrow" aria-hidden="true"></span></button></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="note">Districts cut by the map edge show only the part inside it.</p>
+    </section>
+  </aside>
+
+  <section class="mapwrap" aria-label="Map">
+    <div id="map"></div>
+  </section>
+</main>
+
+<footer id="data" class="foot">
+  <span>Contains modified Copernicus Sentinel data 2021 to 2025</span>
+  <span>Boundaries: geoBoundaries</span>
+  <span>Basemap: OpenFreeMap, OpenStreetMap contributors</span>
+  <a id="stac-link" href="#">STAC catalogue</a>
+  <a id="tif-link" href="#">Download this month's map (GeoTIFF)</a>
+</footer>
+</body>
+</html>

@@ -24,3 +24,6 @@ vv_min_db = -8.0
 bucket     = "eo-portfolio"
 prefix     = "ugm"
 public_url = "https://pub-8482edc687634c34b8d7dcae8683aef2.r2.dev"
+
+[publish]
+change = ["2021-01", "2025-01"]   # change table published per city (from, to)

@@ -340,14 +340,15 @@ def main() -> None:
         r2 = load_settings()["r2"]
         cities = [get_city(c) for c in (a.city or load_cities())]
         data = ROOT / "data"
-        cat = catalog.build(cities, data, r2["public_url"], r2["prefix"])
+        window = tuple(load_settings().get("publish", {}).get("change", [])) or None
+        cat = catalog.build(cities, data, r2["public_url"], r2["prefix"], window)
         path = catalog.write(cat, data / "stac", r2["public_url"], r2["prefix"])
         items = sum(1 for _ in cat.get_items(recursive=True))
         print(f"STAC catalog: {len(cities)} collections, {items} items -> {path}")
         if a.cmd == "publish":
             months = {c.key: [i.id.removeprefix(f"{c.key}-") for i in cat.get_child(f"ugm-{c.key}").get_items()]
                       for c in cities}
-            pairs = store.plan(cities, months, data, r2["prefix"])
+            pairs = store.plan(cities, months, data, r2["prefix"], window)
             if a.dry_run and not all(os.environ.get(v) for v in store.ENV):
                 s3, remote = None, {}
                 print("no R2 keys set: listing every file")
