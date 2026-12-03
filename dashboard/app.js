@@ -257,8 +257,8 @@ function initMap() {
   map = new maplibregl.Map({
     container: "map",
     style: BASEMAP,
-    bounds: state.city.bbox,
-    fitBoundsOptions: { padding: 20 },
+    center: [72.92, 19.1], // replaced by the first city's box once the catalogue arrives
+    zoom: 9,
     attributionControl: { compact: true },
   });
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
@@ -568,8 +568,14 @@ function nameOf(id) {
 // ---------- start ----------
 
 async function main() {
+  // Engine, basemap and catalogue load side by side; the first city's tables are fetched
+  // as soon as their URLs are known.
+  duck().catch((err) => console.error(err));
+  const mapReady = initMap();
   try {
     state.cities = await loadCatalog();
+    const first = state.cities[0];
+    for (const url of [first.h3, first.change?.url]) if (url) parquet(url).catch(() => {});
   } catch (err) {
     console.error(err);
     setStatus("The data catalogue could not be loaded. Please try again later.", true);
@@ -598,7 +604,8 @@ async function main() {
     });
   }
   window.addEventListener("resize", () => { if (state.view === "month") renderChart(); });
-  await initMap();
+  await mapReady;
+  map.fitBounds(state.city.bbox, { padding: 20, duration: 0 });
   render();
 }
 
