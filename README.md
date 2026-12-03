@@ -94,6 +94,8 @@ Confirmed change, 2021-01 to 2025-01:
 | Dubai   | +50.1 km2       | +48.7 km2              | large planned estates |
 | Nairobi | -21.8 km2       | +1.8 km2               | raw loss is greener vegetation in 2025; 274 cells densified |
 
+![Dashboard: confirmed change and densification in Nairobi, 2021 to 2025](docs/img/dashboard-nairobi-change.png)
+
 Growth model, 2021-01 to 2025-01:
 
 | City    | Open land that grew | AUC (held-out) | AUC distance only | On dashboard |
