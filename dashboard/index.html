@@ -31,9 +31,10 @@
 
 <main class="layout">
   <aside class="panel">
-    <div id="views" class="seg seg3" role="group" aria-label="View">
+    <div id="views" class="seg seg4" role="group" aria-label="View">
       <button type="button" data-view="month" aria-pressed="true">By month</button>
       <button type="button" data-view="change" aria-pressed="false">Change</button>
+      <button type="button" data-view="next" aria-pressed="false">Likely next</button>
       <button type="button" data-view="districts" aria-pressed="false">Districts</button>
     </div>
 
@@ -82,6 +83,21 @@
         <li><span class="sw sw-none"></span>No confirmed change</li>
       </ul>
       <p class="note">Change is counted only where radar also shows it, so a greener or drier season on its own does not count as growth or loss.</p>
+    </section>
+
+    <section id="pane-next" class="pane" hidden>
+      <div class="big">
+        <div class="card-label">Where new building is most likely next</div>
+        <p id="n-text" class="body"></p>
+      </div>
+      <ul class="keys">
+        <li><span class="sw" style="background:#701A75"></span>Very high: 4 times the city average or more</li>
+        <li><span class="sw" style="background:#C026D3"></span>High: 2 to 4 times the average</li>
+        <li><span class="sw" style="background:#E7A6EE"></span>Around average</li>
+        <li><span class="sw" style="background:#F7E8F8;border:1px solid var(--control)"></span>Lower than average</li>
+      </ul>
+      <p id="n-check" class="note"></p>
+      <p class="note">This map shows where growth would most likely go if the 2021 to 2025 pattern continues. It is based on distance to existing buildings, how built-up the surroundings are, main roads, slope and height above sea level. New plans, zoning and transport projects are not included.</p>
     </section>
 
     <section id="pane-districts" class="pane" hidden>

@@ -70,6 +70,7 @@ async function loadCatalog() {
       admin: a.admin?.href,
       units: a.admin_units?.href,
       change: win ? { url: a.change.href, from: win[1], to: win[2] } : null,
+      growth: a.growth && a.growth_model ? { url: a.growth.href, model: a.growth_model.href, auc: a.growth["ugm:auc"] } : null,
     };
   }));
   return cities;
@@ -251,6 +252,11 @@ async function unitGrowth(city) {
 
 const rampStep = ["step", ["get", "v"], RAMP[0], 0.2, RAMP[1], 0.4, RAMP[2], 0.6, RAMP[3], 0.8, RAMP[4]];
 const changeColour = ["match", ["get", "v"], 1, GAIN, 2, LOSS, 3, DENSE, NONE];
+const NEXT = ["#F7E8F8", "#E7A6EE", "#C026D3", "#701A75"];
+const nextColour = ["match", ["get", "v"], 0, NEXT[0], 1, NEXT[1], 2, NEXT[2], NEXT[3]];
+const MIN_AUC = 0.7; // below this the growth model is not shown
+const hasNext = (city) => Boolean(city.growth) && !(city.growth.auc < MIN_AUC);
+const MIN_OPEN = 100; // open pixels (0.01 km2) needed to show a hexagon in the growth view
 const empty = { type: "FeatureCollection", features: [] };
 
 function initMap() {
@@ -290,13 +296,18 @@ function showLayers(view) {
   const units = view === "districts" ? "visible" : "none";
   map.setLayoutProperty("hex-fill", "visibility", hex);
   for (const id of ["unit-fill", "unit-line", "unit-selected"]) map.setLayoutProperty(id, "visibility", units);
-  map.setPaintProperty("hex-fill", "fill-color", view === "change" ? changeColour : rampStep);
+  map.setPaintProperty("hex-fill", "fill-color",
+    view === "change" ? changeColour : view === "next" ? nextColour : rampStep);
   map.setPaintProperty("hex-fill", "fill-opacity", view === "change" ? 0.85 : 0.8);
 }
 
 function hexPopup(p, at) {
   let html;
-  if (state.view === "change") {
+  if (state.view === "next") {
+    const label = ["Lower than average", "Around average", "High", "Very high"][p.v];
+    html = `<div class="pop-title">${label}</div>
+      <div class="pop-line">${p.k.toFixed(1)} times the city average</div>`;
+  } else if (state.view === "change") {
     const c = state.city.change;
     const what = ["No confirmed change", "New built-up land", "Built-up land lost", "Already built-up, now denser"][p.v];
     const amount = p.v === 3
@@ -329,11 +340,15 @@ function renderViews() {
   for (const b of $("views").querySelectorAll("button")) {
     b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
     const off = (b.dataset.view === "districts" && !(state.city.admin && state.city.units))
-      || (b.dataset.view === "change" && !state.city.change);
+      || (b.dataset.view === "change" && !state.city.change)
+      || (b.dataset.view === "next" && !hasNext(state.city));
     b.disabled = off;
-    b.title = off ? `Not available for ${state.city.name}` : "";
+    b.title = !off ? ""
+      : b.dataset.view === "next" && state.city.growth
+        ? `Not shown for ${state.city.name}: growth there follows large planned projects, which past patterns do not predict well`
+        : `Not available for ${state.city.name}`;
   }
-  for (const v of ["month", "change", "districts"]) $(`pane-${v}`).hidden = v !== state.view;
+  for (const v of ["month", "change", "next", "districts"]) $(`pane-${v}`).hidden = v !== state.view;
 }
 
 function renderMonthOptions() {
@@ -452,6 +467,36 @@ async function renderChange(token) {
   map.getSource("hex").setData(hexCollection(change.rows.map((r) => ({ ...r, v: r.cls })), "v"));
 }
 
+async function growthData(city) {
+  const c = perCity.get(city.key) || {};
+  perCity.set(city.key, c);
+  c.next ??= (async () => {
+    const [f, model] = await Promise.all([parquet(city.growth.url), getJSON(city.growth.model)]);
+    const rows = await query(`SELECT cell_id, CAST(growth_prob AS DOUBLE) AS p FROM '${f}' WHERE n_open >= ${MIN_OPEN}`);
+    const rate = model.growth_rate;
+    for (const r of rows) {
+      r.k = r.p / rate;
+      r.v = r.k >= 4 ? 3 : r.k >= 2 ? 2 : r.k >= 0.5 ? 1 : 0;
+    }
+    return { rows, model };
+  })();
+  return c.next;
+}
+
+async function renderNext(token) {
+  const city = state.city;
+  const { rows, model } = await growthData(city);
+  if (token !== renderToken) return;
+  const top = rows.filter((r) => r.v === 3).length;
+  $("n-text").textContent = `Each hexagon's open land compared with the ${city.name} average. `
+    + `${top.toLocaleString("en-GB")} hexagons are four times the average or more.`;
+  const auc = model.test?.auc_full;
+  $("n-check").textContent = auc
+    ? `Checked on parts of the city the model did not learn from: it ranked real growth correctly about ${Math.round(auc * 10)} times in 10.`
+    : "";
+  map.getSource("hex").setData(hexCollection(rows, "v"));
+}
+
 async function renderDistricts(token) {
   const city = state.city;
   const [units, rows, growth] = await Promise.all([unitData(city), unitRows(city, state.month), unitGrowth(city)]);
@@ -513,6 +558,7 @@ async function render() {
   try {
     if (state.view === "month") await renderMonth(token);
     else if (state.view === "change") await renderChange(token);
+    else if (state.view === "next") await renderNext(token);
     else await renderDistricts(token);
     if (token === renderToken) setStatus("");
   } catch (err) {
@@ -533,7 +579,8 @@ function setCity(city) {
   state.city = city;
   state.unit = null;
   if (!city.months.some((m) => m.month === state.month)) state.month = defaultMonth(city);
-  if ((state.view === "districts" && !(city.admin && city.units)) || (state.view === "change" && !city.change)) {
+  if ((state.view === "districts" && !(city.admin && city.units)) || (state.view === "change" && !city.change)
+    || (state.view === "next" && !hasNext(city))) {
     state.view = "month";
   }
   renderCities();
