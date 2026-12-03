@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link href="style.css" rel="stylesheet">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/h3-js@4.1.0/dist/h3-js.umd.js"></script>
@@ -21,7 +22,7 @@
     <p>Monthly built-up land from Sentinel-1 and Sentinel-2 satellite images</p>
   </div>
   <nav id="cities" class="seg" aria-label="City"></nav>
-  <a class="datalink" href="#data">Data and downloads</a>
+  <button type="button" class="datalink linkbtn" data-open-downloads>Data and downloads</button>
 </header>
 
 <main class="layout">
@@ -107,8 +108,22 @@
   <span>Contains modified Copernicus Sentinel data 2021 to 2025</span>
   <span>Boundaries: geoBoundaries</span>
   <span>Basemap: OpenFreeMap, OpenStreetMap contributors</span>
-  <a id="stac-link" href="#">STAC catalogue</a>
-  <a id="tif-link" href="#">Download this month's map (GeoTIFF)</a>
 </footer>
+
+<dialog id="downloads" aria-labelledby="dl-title">
+  <div class="dlg-head">
+    <h2 id="dl-title">Data and downloads</h2>
+    <button type="button" id="dl-close" class="dlg-close" aria-label="Close">&times;</button>
+  </div>
+  <p class="body">All files are free to use and share under CC BY 4.0. Credit: "Contains modified Copernicus Sentinel data". District boundaries come from geoBoundaries under their own licence.</p>
+  <h3 id="dl-city">City</h3>
+  <ul id="dl-list" class="dl"></ul>
+  <h3>All cities and months</h3>
+  <ul class="dl">
+    <li><a id="stac-json" href="#">STAC catalogue (JSON)</a><span>Machine-readable list of every file, for GIS software and scripts</span></li>
+    <li><a id="stac-browse" href="#" target="_blank" rel="noopener">Browse the catalogue</a><span>Opens in STAC Browser, an external site</span></li>
+  </ul>
+  <p class="note">GeoTIFF maps open in QGIS or ArcGIS. Parquet tables open in QGIS 3.36 or later, Python (pandas, GeoPandas) or DuckDB.</p>
+</dialog>
 </body>
 </html>

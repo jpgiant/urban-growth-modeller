@@ -44,6 +44,29 @@ button, select { font: inherit; color: inherit; }
 }
 .title p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
 .datalink { font-size: 14px; font-weight: 500; }
+.linkbtn {
+  border: 0; background: none; padding: 0; cursor: pointer; color: var(--link);
+  text-decoration: underline; font-size: inherit;
+}
+.linkbtn:hover { color: var(--link-hover); }
+.top .linkbtn { font-size: 14px; font-weight: 500; }
+
+dialog#downloads {
+  width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto;
+  border: 0; border-radius: 12px; padding: 20px 24px; color: var(--ink);
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.25);
+}
+dialog#downloads::backdrop { background: rgba(15, 23, 42, 0.45); }
+.dlg-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.dlg-head h2 { font-size: 18px; margin: 0; }
+.dlg-close {
+  border: 0; background: var(--line-2); border-radius: 8px; width: 40px; height: 40px;
+  font-size: 22px; line-height: 1; cursor: pointer;
+}
+dialog h3 { font-size: 14px; margin: 18px 0 8px; }
+.dl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.dl li { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.dl span { font-size: 12px; color: var(--muted); }
 
 .seg {
   display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--line-2);
@@ -141,7 +164,8 @@ td.dense { color: var(--dense-text); }
 @media (max-width: 800px) {
   body { height: auto; }
   .top { padding: 12px 16px; }
-  .title p, .datalink { display: none; }
+  .title p { display: none; }
+  .top .datalink { order: -1; margin-left: auto; font-size: 13px; }
   #cities { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .layout { flex-direction: column; }
   .mapwrap { order: 1; flex: none; height: 55vh; }

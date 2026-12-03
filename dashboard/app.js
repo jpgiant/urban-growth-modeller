@@ -393,14 +393,30 @@ function renderChart() {
 }
 
 function renderLinks() {
-  $("stac-link").href = STAC_BROWSER + CATALOG.replace(/^https:\/\//, "");
-  const m = state.city.months.find((x) => x.month === state.month);
-  const tif = $("tif-link");
-  tif.hidden = !m?.tif;
-  if (m?.tif) {
-    tif.href = m.tif;
-    tif.textContent = `Download ${state.city.name}, ${monthName(state.month)} (GeoTIFF)`;
-  }
+  const city = state.city;
+  const m = city.months.find((x) => x.month === state.month);
+  const files = [
+    [m?.tif, `Built-up map, ${monthName(state.month)}`, "GeoTIFF, 10 m pixels: 1 built-up, 0 not built-up"],
+    [city.h3, "Hexagon statistics, all months", "Parquet, one row per hexagon and month"],
+    [city.admin, "District statistics, all months", "Parquet, one row per district and month"],
+    [city.units, "District boundaries", "GeoJSON"],
+    [city.change?.url, city.change ? `Change, ${monthName(city.change.from, true)} to ${monthName(city.change.to, true)}` : "",
+      "Parquet, one row per hexagon, with radar confirmation"],
+  ].filter(([href]) => href);
+  $("dl-city").textContent = city.name;
+  $("dl-list").replaceChildren(...files.map(([href, label, info]) => {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = href;
+    a.textContent = label;
+    a.setAttribute("download", "");
+    const span = document.createElement("span");
+    span.textContent = info;
+    li.append(a, span);
+    return li;
+  }));
+  $("stac-json").href = CATALOG;
+  $("stac-browse").href = STAC_BROWSER + CATALOG.replace(/^https:\/\//, "");
 }
 
 async function renderMonth(token) {
@@ -569,6 +585,10 @@ async function main() {
   }
   $("month-select").addEventListener("change", (e) => setMonth(e.target.value));
   $("d-month-select").addEventListener("change", (e) => setMonth(e.target.value));
+  const dlg = $("downloads");
+  for (const b of document.querySelectorAll("[data-open-downloads]")) b.addEventListener("click", () => dlg.showModal());
+  $("dl-close").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }); // backdrop
   for (const b of $("d-table").querySelectorAll("button.sort")) {
     b.addEventListener("click", () => {
       const k = b.dataset.key;
